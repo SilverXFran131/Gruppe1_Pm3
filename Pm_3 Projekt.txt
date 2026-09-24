@@ -1,0 +1,26 @@
+Pm_3 Projekt
+
+pitch/Idee: 
+Wir wollen mit OSM Daten die Charging stations für Auto erfassen. Mit zusätzlichen Daten wollen … aufzeigen können.
+Wir werden unsere Daten in einer Mongo Datenbase speichern für schnelleres Laden anstatt jedesmal neues aufrufen und bearbeiten von Daten.
+
+
+Ideen können je nach Schlussziel kombiniert oder angepasst werden damit sie zusammen passen.
+
+erste Idee:
+Wir zeigen auf was die Zeit ist die benötigt wird um von Charging Station zu Charging Station zu kommen.
+
+zweite Idee:
+Wir können unsere OSM mit externen Daten erweitern z.b. einer Datenbank für Elektronische autos und können anhand unserer Karte aufzeigen
+welche Autos in der Schweiz geeignet sind.
+
+dritte Idee:
+
+Analysis/Statistik: Wir werden hier definieren was genau wir Als Analyse oder Statistik darbieten wollen.
+
+
+MongoDB Datenbank: 
+
+Flask Server: 
+
+Browser Frontend: 
