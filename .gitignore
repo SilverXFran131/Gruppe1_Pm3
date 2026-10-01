@@ -11,7 +11,17 @@ Thumbs.db
 venv/
 .conda/
 __pycache__/
+.pytest_cache/
 
 # Local configuration and credential material
 .env
 .env.*
+
+# Project-local MongoDB binaries, data and logs
+.tools/
+.local/
+
+# Supplied course dataset
+osm-output*.json
+osm-output*.zip
+data/
