@@ -1,0 +1,17 @@
+# Editors and operating-system metadata
+.DS_Store
+Thumbs.db
+*.code-workspace
+/.vscode/
+*.swp
+*~
+
+# Python environments, caches, coverage, and build products
+.venv/
+venv/
+.conda/
+__pycache__/
+
+# Local configuration and credential material
+.env
+.env.*
