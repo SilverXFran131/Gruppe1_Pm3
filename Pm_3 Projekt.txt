@@ -18,6 +18,10 @@ dritte Idee:
 
 Analysis/Statistik: Wir werden hier definieren was genau wir Als Analyse oder Statistik darbieten wollen.
 
+- Heatmap: Dichte der Ladestationen über die ganze Schweiz verteilt.
+- Histogram: Bei Auswahl eines Standortes werden die Anzahl Ladestationen pro Entfernung angezeigt. Dies kann auch kumulativ sein.
+- Verteilung/optimale Ladung: Bei der Auswahl von zwei Standorten wird eine Autoroute berechnet und die passenden Ladestationen angezeigt.
+- Andere Vergleiche: Betreiber, Ladestärke, Ladesteckertyp, öffentlich/privat, Nähe zu anderen Amenities können pro Ladestation oder pro Region verglichen werden.
 
 MongoDB Datenbank: 
 
