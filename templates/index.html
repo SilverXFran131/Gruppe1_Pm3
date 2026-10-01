@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Explore EV charging stations from an imported OpenStreetMap snapshot.">
+    <title>EV charging explorer</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script defer src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+    <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to map</a>
+    <div class="page-shell">
+      <header class="page-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">↯</span>
+          <span>EV charging explorer</span>
+        </div>
+        <span class="snapshot-label">OSM snapshot</span>
+      </header>
+
+      <main id="main-content">
+        <section class="intro" aria-labelledby="page-title">
+          <p class="eyebrow">A first look at charging infrastructure</p>
+          <h1 id="page-title">Explore EV charging stations.</h1>
+          <p class="intro-copy">Browse the imported OpenStreetMap data. Select a station on the map to see its recorded details.</p>
+        </section>
+
+        <div class="workspace">
+          <section class="map-card" aria-labelledby="map-heading">
+            <div class="card-heading">
+              <div>
+                <h2 id="map-heading">Charging map</h2>
+                <p>Stations with no explicit car restriction</p>
+              </div>
+              <span class="map-key"><span aria-hidden="true"></span>Charging station</span>
+            </div>
+            <div id="map" tabindex="0" aria-label="Interactive map of EV charging stations"></div>
+            <p id="map-tile-status" class="tile-status" role="status" aria-live="polite" hidden></p>
+            <div class="map-status-bar">
+              <p id="load-status" class="load-status" role="status" aria-live="polite" aria-atomic="true">Loading the station snapshot…</p>
+              <button id="retry-button" type="button" hidden>Retry</button>
+            </div>
+          </section>
+
+          <aside class="sidebar" aria-label="Snapshot overview">
+            <section class="summary-card" aria-labelledby="count-heading">
+              <p class="eyebrow">Imported data</p>
+              <h2 id="count-heading">Charging stations loaded</h2>
+              <p id="station-count" class="station-count">—</p>
+              <p id="station-count-note" class="muted">Loading the imported OSM snapshot.</p>
+              <p class="data-note">This is a stored snapshot. Live availability and current prices are not included.</p>
+            </section>
+
+            <section class="statistics-card" aria-labelledby="statistics-heading">
+              <div class="statistics-heading">
+                <h2 id="statistics-heading">Statistics</h2>
+                <span class="planned-label">Planned</span>
+              </div>
+              <p>Space for the next step: analysing charging infrastructure.</p>
+              <p class="muted">No statistics are calculated in this initial version.</p>
+            </section>
+          </aside>
+        </div>
+      </main>
+
+      <footer class="page-footer">
+        <p>Map and station data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</p>
+        <p>Missing station details are shown as “Unknown”.</p>
+      </footer>
+    </div>
+    <noscript><p class="noscript-message">Enable JavaScript to load the charging map and station snapshot.</p></noscript>
+  </body>
+</html>
