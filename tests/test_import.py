@@ -5,6 +5,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from pymongo.errors import PyMongoError
 
 import src.import_osm as import_module
 
@@ -160,3 +161,110 @@ def test_empty_snapshot_does_not_make_an_empty_bulk_write(write_json):
     assert import_module.import_documents([], collection) == 0
     collection.bulk_write.assert_not_called()
     collection.create_index.assert_called_once_with("tags.amenity")
+
+
+@pytest.fixture
+def import_store():
+    documents = {}
+    import_markers = {}
+    markers = Mock()
+    collection = Mock()
+    collection.name = "amenities"
+    collection.database = {"imports": markers}
+    collection.find_one.side_effect = lambda query, projection=None: documents.get(query["_id"])
+    markers.find_one.side_effect = lambda query: import_markers.get(query["_id"])
+    markers.delete_one.side_effect = lambda query: import_markers.pop(query["_id"], None)
+
+    def replace_marker(query, marker, upsert):
+        assert upsert is True
+        assert query["_id"] == marker["_id"]
+        import_markers[marker["_id"]] = deepcopy(marker)
+
+    def bulk_write(operations, ordered):
+        assert ordered is False
+        for operation in operations:
+            documents[operation._doc["_id"]] = deepcopy(operation._doc)
+
+    markers.replace_one.side_effect = replace_marker
+    collection.bulk_write.side_effect = bulk_write
+    return collection, markers, documents, import_markers
+
+
+def test_unchanged_snapshot_skips_import_across_build_directories(write_json, import_store):
+    path = write_json({"nodes": [{"id": 1, "lat": 47, "lon": 8}]})
+    collection, markers, documents, _ = import_store
+    assert import_module.import_snapshot(path, collection) == (1, True)
+    next_path = path.parent / "next-build" / path.name
+    next_path.parent.mkdir()
+    next_path.write_bytes(path.read_bytes())
+
+    assert import_module.import_snapshot(next_path, collection) == (1, False)
+    assert documents["1"]["lat"] == 47
+    collection.bulk_write.assert_called_once()
+    markers.replace_one.assert_called_once()
+
+
+def test_changed_and_reverted_snapshot_are_both_reimported(write_json, import_store):
+    snapshot = {"nodes": [{"id": "1", "lat": 47, "lon": 8, "name": "First"}]}
+    path = write_json(snapshot)
+    original = path.read_bytes()
+    collection, _, documents, _ = import_store
+    assert import_module.import_snapshot(path, collection) == (1, True)
+    snapshot["nodes"][0]["name"] = "Second"
+    write_json(snapshot)
+    assert import_module.import_snapshot(path, collection) == (1, True)
+    assert documents["1"]["tags"]["name"] == "Second"
+    path.write_bytes(original)
+    assert import_module.import_snapshot(path, collection) == (1, True)
+    assert documents["1"]["tags"]["name"] == "First"
+
+
+def test_force_restores_later_snapshot_after_overlapping_import(write_json, import_store):
+    path = write_json({"nodes": [{"id": "1", "lat": 47, "lon": 8, "name": "Regional"}]})
+    collection, _, documents, _ = import_store
+    assert import_module.import_snapshot(path, collection) == (1, True)
+    documents["1"]["tags"]["name"] = "Course"
+    assert import_module.import_snapshot(path, collection, force=True) == (1, True)
+    assert documents["1"]["tags"]["name"] == "Regional"
+
+
+@pytest.mark.parametrize("missing_id", ["1", "3"])
+def test_missing_boundary_record_reimports_cached_snapshot(write_json, import_store, missing_id):
+    path = write_json({"nodes": [{"id": str(i), "lat": 47, "lon": 8} for i in range(1, 4)]})
+    collection, _, documents, _ = import_store
+    assert import_module.import_snapshot(path, collection) == (3, True)
+    del documents[missing_id]
+    assert import_module.import_snapshot(path, collection) == (3, True)
+    assert missing_id in documents
+
+
+def test_empty_snapshot_caches_without_bulk_writes_or_deleting_existing_data(write_json, import_store):
+    path = write_json({"nodes": []})
+    collection, _, documents, _ = import_store
+    documents["other-source"] = {"_id": "other-source"}
+    assert import_module.import_snapshot(path, collection) == (0, True)
+    assert import_module.import_snapshot(path, collection) == (0, False)
+    collection.bulk_write.assert_not_called()
+    assert "other-source" in documents
+
+
+@pytest.mark.parametrize("failure_step", ["bulk_write", "create_index"])
+def test_failed_import_leaves_no_success_marker(write_json, import_store, failure_step):
+    path = write_json({"nodes": [{"id": "1", "lat": 47, "lon": 8}]})
+    collection, markers, _, import_markers = import_store
+    assert import_module.import_snapshot(path, collection) == (1, True)
+    getattr(collection, failure_step).side_effect = PyMongoError("Import failed")
+    with pytest.raises(PyMongoError, match="Import failed"):
+        import_module.import_snapshot(path, collection, force=True)
+    assert import_markers == {}
+    markers.replace_one.assert_called_once()
+
+
+def test_invalid_snapshot_does_not_change_data_or_marker(write_json, import_store):
+    path = write_json({"nodes": [{"id": "1", "lat": "invalid", "lon": 8}]})
+    collection, markers, _, _ = import_store
+    with pytest.raises(ValueError):
+        import_module.import_snapshot(path, collection)
+    collection.bulk_write.assert_not_called()
+    markers.delete_one.assert_not_called()
+    markers.replace_one.assert_not_called()
