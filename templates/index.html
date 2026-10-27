@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Explore EV charging stations from an imported OpenStreetMap snapshot.">
+    <meta name="description" content="Plan a driving route and explore EV charging stations from OpenStreetMap data.">
     <title>EV charging explorer</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
@@ -13,7 +13,7 @@
     <script defer src="{{ url_for('static', filename='app.js') }}"></script>
   </head>
   <body>
-    <a class="skip-link" href="#main-content">Skip to map</a>
+    <a class="skip-link" href="#main-content">Skip to route planner</a>
     <div class="page-shell">
       <header class="page-header">
         <div class="brand">
@@ -25,21 +25,90 @@
 
       <main id="main-content">
         <section class="intro" aria-labelledby="page-title">
-          <p class="eyebrow">A first look at charging infrastructure</p>
-          <h1 id="page-title">Explore EV charging stations.</h1>
-          <p class="intro-copy">Browse the imported OpenStreetMap data. Select a station on the map to see its recorded details.</p>
+          <p class="eyebrow">Driving routes &amp; charging infrastructure</p>
+          <h1 id="page-title">Plan your drive.</h1>
+          <p class="intro-copy">Find a route by estimated driving time. Search for an address, choose points on the map, or use a charging station as your start or destination.</p>
+        </section>
+
+        <section class="route-card" aria-labelledby="route-heading">
+          <div class="route-heading">
+            <h2 id="route-heading">Driving route</h2>
+            <p class="muted">Address search covers Switzerland and Liechtenstein.</p>
+          </div>
+          <form id="route-form" novalidate>
+            <div class="route-endpoints">
+              <fieldset class="endpoint-fieldset">
+                <legend><span class="endpoint-badge origin-badge" aria-hidden="true">S</span> Start</legend>
+                <label for="origin-search">Start address</label>
+                <div class="search-row">
+                  <input id="origin-search" type="search" autocomplete="off" maxlength="200" placeholder="e.g. Bahnhofstrasse 1 Zürich" aria-describedby="origin-search-status">
+                  <button id="origin-search-button" type="button">Search</button>
+                </div>
+                <p id="origin-search-status" class="search-status" role="status" aria-live="polite"></p>
+                <ul id="origin-results" class="search-results" aria-label="Start search results" hidden></ul>
+                <div class="endpoint-selection">
+                  <p id="origin-selected" class="selected-point">No start selected.</p>
+                  <button id="origin-pick" type="button" aria-pressed="false">Choose start on map</button>
+                </div>
+                <details id="origin-coordinates" class="coordinate-details">
+                  <summary>Enter start coordinates</summary>
+                  <div class="coordinate-row">
+                    <label for="origin-lat">Latitude<input id="origin-lat" type="number" step="any" min="-90" max="90" inputmode="decimal" placeholder="47.3782"></label>
+                    <label for="origin-lon">Longitude<input id="origin-lon" type="number" step="any" min="-180" max="180" inputmode="decimal" placeholder="8.5402"></label>
+                  </div>
+                </details>
+              </fieldset>
+              <fieldset class="endpoint-fieldset">
+                <legend><span class="endpoint-badge destination-badge" aria-hidden="true">D</span> Destination</legend>
+                <label for="destination-search">Destination address</label>
+                <div class="search-row">
+                  <input id="destination-search" type="search" autocomplete="off" maxlength="200" placeholder="e.g. Bundesplatz 3 Bern" aria-describedby="destination-search-status">
+                  <button id="destination-search-button" type="button">Search</button>
+                </div>
+                <p id="destination-search-status" class="search-status" role="status" aria-live="polite"></p>
+                <ul id="destination-results" class="search-results" aria-label="Destination search results" hidden></ul>
+                <div class="endpoint-selection">
+                  <p id="destination-selected" class="selected-point">No destination selected.</p>
+                  <button id="destination-pick" type="button" aria-pressed="false">Choose destination on map</button>
+                </div>
+                <details id="destination-coordinates" class="coordinate-details">
+                  <summary>Enter destination coordinates</summary>
+                  <div class="coordinate-row">
+                    <label for="destination-lat">Latitude<input id="destination-lat" type="number" step="any" min="-90" max="90" inputmode="decimal" placeholder="46.9481"></label>
+                    <label for="destination-lon">Longitude<input id="destination-lon" type="number" step="any" min="-180" max="180" inputmode="decimal" placeholder="7.4391"></label>
+                  </div>
+                </details>
+              </fieldset>
+            </div>
+            <div class="route-actions">
+              <button id="calculate-route" class="primary-button" type="submit">Calculate route</button>
+              <button id="swap-route" type="button">Swap start and destination</button>
+              <button id="clear-route" type="button">Clear route</button>
+            </div>
+          </form>
+          <p id="route-status" class="route-status" role="status" aria-live="polite" aria-atomic="true">Choose a start and destination.</p>
+          <div id="route-result" class="route-result" hidden>
+            <dl class="route-totals">
+              <div><dt>Estimated driving time</dt><dd id="route-duration"></dd></div>
+              <div><dt>Driving distance</dt><dd id="route-distance"></dd></div>
+            </dl>
+            <p id="route-snap-notice" class="muted"></p>
+            <p class="muted">Based on the stored road data and estimated speeds. Live traffic and charging stops are not included.</p>
+          </div>
         </section>
 
         <div class="workspace">
           <section class="map-card" aria-labelledby="map-heading">
             <div class="card-heading">
               <div>
-                <h2 id="map-heading">Charging map</h2>
+                <h2 id="map-heading">Route &amp; charging map</h2>
                 <p>Stations with no explicit car restriction</p>
               </div>
               <span class="map-key"><span aria-hidden="true"></span>Charging station</span>
             </div>
-            <div id="map" tabindex="0" aria-label="Interactive map of EV charging stations"></div>
+            <p id="map-selection-status" class="map-selection-status" role="status" aria-live="polite" hidden></p>
+            <div id="map" tabindex="0" aria-label="Interactive route and charging station map. Coordinates can also be entered in the route form."></div>
+            <p id="routing-coverage-status" class="coverage-status" role="status" aria-live="polite">Loading routing coverage…</p>
             <p id="map-tile-status" class="tile-status" role="status" aria-live="polite" hidden></p>
             <div class="map-status-bar">
               <p id="load-status" class="load-status" role="status" aria-live="polite" aria-atomic="true">Loading the station snapshot…</p>
@@ -70,6 +139,7 @@
 
       <footer class="page-footer">
         <p>Map and station data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</p>
+        <p>Address search © <a href="https://www.geo.admin.ch/en/general-terms-of-use-fsdi">swisstopo</a>.</p>
         <p>Missing station details are shown as “Unknown”.</p>
       </footer>
     </div>

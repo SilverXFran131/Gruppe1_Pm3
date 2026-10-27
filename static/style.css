@@ -11,7 +11,7 @@
 body { margin: 0; }
 button, a { -webkit-tap-highlight-color: transparent; }
 a { color: #075d6b; text-underline-offset: 3px; }
-button, a, #map { outline-offset: 4px; }
+button, a, input, summary, #map { outline-offset: 4px; }
 :focus-visible { outline: 3px solid #007b91; }
 
 .page-shell { max-width: 1440px; margin: 0 auto; padding: 0 40px; }
@@ -43,7 +43,48 @@ h2 { margin: 0; font-size: 17px; line-height: 1.35; }
 p { margin: 0; }
 .intro-copy { color: #587078; max-width: 670px; font-size: 16px; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 285px; gap: 24px; align-items: start; }
-.map-card, .summary-card, .statistics-card { border: 1px solid #dce7e3; border-radius: 14px; background: white; }
+.map-card, .summary-card, .statistics-card, .route-card { border: 1px solid #dce7e3; border-radius: 14px; background: white; }
+.route-card { margin-bottom: 24px; padding: 24px; }
+.route-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; margin-bottom: 20px; }
+.route-endpoints { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.endpoint-fieldset { min-width: 0; margin: 0; padding: 16px; border: 1px solid #dce7e3; border-radius: 9px; }
+.endpoint-fieldset legend { padding: 0 6px; font-weight: 700; font-size: 14px; }
+.endpoint-badge { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 5px; border-radius: 50%; font-size: 12px; color: white; }
+.origin-badge, .origin-marker { background: #075d6b; }
+.destination-badge, .destination-marker { background: #8a3c17; }
+label { display: block; color: #36545b; font-size: 13px; font-weight: 600; }
+input { display: block; width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #b7ccc5; border-radius: 6px; background: white; color: #18333b; font: inherit; font-size: 14px; }
+.search-row { display: flex; gap: 8px; margin-top: 6px; }
+.search-status { margin-top: 7px; color: #587078; font-size: 12px; }
+.search-status:empty { display: none; }
+.search-results { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid #bdd3cd; border-radius: 6px; overflow: hidden; }
+.search-results li + li { border-top: 1px solid #dce7e3; }
+.search-results button { width: 100%; padding: 10px; border: 0; border-radius: 0; text-align: left; overflow-wrap: anywhere; }
+.endpoint-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 14px; }
+.selected-point { flex: 1 1 180px; color: #36545b; font-size: 12px; overflow-wrap: anywhere; }
+.endpoint-selection button { font-size: 12px; }
+button[aria-pressed="true"] { border-color: #075d6b; background: #dcefeb; box-shadow: 0 0 0 1px #075d6b; }
+.coordinate-details { margin-top: 12px; }
+.coordinate-details summary { width: fit-content; color: #075d6b; font-size: 12px; cursor: pointer; }
+.coordinate-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+.coordinate-row input { margin-top: 5px; }
+.route-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.primary-button { background: #075d6b; border-color: #075d6b; color: white; }
+.primary-button:hover { background: #034753; }
+.route-status { margin-top: 14px; color: #587078; font-size: 13px; }
+.route-status.error { color: #a13821; }
+.route-status.success { color: #365f54; }
+.route-result { margin-top: 18px; padding-top: 18px; border-top: 1px solid #dce7e3; }
+.route-result p + p { margin-top: 5px; }
+.route-totals { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 0 0 14px; }
+.route-totals dt { color: #587078; font-size: 12px; }
+.route-totals dd { margin: 2px 0 0; color: #8a3c17; font-size: 26px; font-weight: 700; }
+.endpoint-marker { display: grid; place-items: center; border: 2px solid white; border-radius: 50%; color: white; font-size: 13px; font-weight: 700; box-shadow: 0 1px 5px #18333b60; }
+.map-selection-status { padding: 10px 24px; background: #e1f0ec; color: #075d6b; font-size: 13px; }
+.coverage-status { padding: 10px 24px; background: #f9fbfa; color: #587078; font-size: 12px; }
+#map.selecting-point, #map.selecting-point .leaflet-interactive { cursor: crosshair; }
+.station-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
+.station-actions button { padding: 6px 9px; font-size: 11px; }
 .map-card { overflow: hidden; box-shadow: 0 5px 20px #18333b06; }
 .card-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 20px 24px; }
 .card-heading p { margin-top: 3px; color: #587078; font-size: 12px; }
@@ -93,6 +134,8 @@ button:disabled { cursor: wait; opacity: 0.6; }
   .intro { padding: 30px 0 24px; }
   .intro-copy { font-size: 14px; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
+  .route-card { padding: 18px; }
+  .route-endpoints { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   #map { height: 54vh; min-height: 340px; }
   .card-heading, .map-status-bar { padding: 16px 18px; }
   .sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
