@@ -1,6 +1,7 @@
 """Import every node in the supplied OSM JSON snapshot into MongoDB."""
 
 import argparse
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -35,6 +36,11 @@ def load_documents(path):
     """
     with Path(path).open(encoding="utf-8") as source:
         data = json.load(source)
+    return _documents_from_data(data)
+
+
+def _documents_from_data(data):
+    """Validate already-read data, including the exact bytes used for caching."""
     if not isinstance(data, dict) or not isinstance(data.get("nodes"), list):
         raise ValueError("The OSM JSON must contain a 'nodes' array.")
 
@@ -85,6 +91,53 @@ def import_documents(documents, collection, batch_size=1000):
         collection.bulk_write(operations, ordered=False)
     collection.create_index("tags.amenity")
     return len(documents)
+
+
+def import_snapshot(path, collection, force=False):
+    """Import a changed snapshot and return ``(record_count, changed)``.
+
+    The source filename identifies an input across generated build directories.
+    A marker stores its most recently imported content hash, not every old hash,
+    so changing a source and later reverting it still imports the reverted data.
+    Callers importing overlapping sources must force the later source whenever
+    an earlier source changed, to preserve their intended import precedence.
+    """
+    path = Path(path)
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    markers = collection.database["imports"]
+    source_key = f"{collection.name}:{path.name}"
+    marker = markers.find_one({"_id": source_key})
+    if not force and marker and marker.get("sha256") == digest:
+        count = marker.get("count")
+        if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+            if count == 0:
+                return 0, False
+            boundary_ids = {marker.get("first_id"), marker.get("last_id")}
+            if all(isinstance(node_id, str) and node_id for node_id in boundary_ids) and all(
+                collection.find_one({"_id": node_id}, {"_id": 1}) is not None
+                for node_id in boundary_ids
+            ):
+                return count, False
+
+    documents = _documents_from_data(json.loads(raw.decode("utf-8")))
+    del raw
+    # Remove a previous success marker before writes: a failed batch must not
+    # leave a marker that could incorrectly validate a later reverted source.
+    markers.delete_one({"_id": source_key})
+    count = import_documents(documents, collection)
+    markers.replace_one(
+        {"_id": source_key},
+        {
+            "_id": source_key,
+            "sha256": digest,
+            "count": count,
+            "first_id": documents[0]["_id"] if documents else None,
+            "last_id": documents[-1]["_id"] if documents else None,
+        },
+        upsert=True,
+    )
+    return count, True
 
 
 def main(argv=None):
