@@ -1,278 +1,389 @@
 # EV Charging Explorer
 
-An application using Flask, MongoDB, plain JavaScript, jQuery,
-Leaflet and Chart.js. It imports the complete course OSM snapshot and displays
-charging-station candidates for electric vehicles.
+Explore OpenStreetMap charging stations and find the fastest estimated driving
+route between two locations. Flask serves the web app, MongoDB stores amenity
+points, and OSRM calculates routes from a prepared road graph. Leaflet displays
+the map. Chart.js is loaded for the next statistics slice; charts and optimal
+charging stops are not implemented yet.
 
-## Setup
+## Project guide
 
-Install Git, Python 3.12 and MongoDB Community 8.0. Use the native MongoDB
-installation for your operating system.
+```text
+Gruppe1_Pm3/
+├── run.py                       # Set up, start, monitor, and stop the application
+├── README.md                    # Setup instructions and how the parts fit together
+├── requirements.txt             # Python packages and their versions
+├── Dockerfile.routing           # Build the image containing OSRM and Osmium
+├── .dockerignore                # Keep local data out of Docker image builds
+├── .gitignore                   # Keep generated files and local settings out of Git
+├── src/
+│   ├── __init__.py              # Mark src as a Python package
+│   ├── app.py                   # Serve the page and expose the HTTP API
+│   ├── database.py              # Create and reuse the MongoDB connection
+│   ├── routing.py               # Validate routes, call OSRM, and search addresses
+│   ├── download_osm.py          # Download, filter, and prepare map data
+│   └── import_osm.py            # Validate amenity snapshots and import them
+├── profiles/car-duration.lua    # Driving rules and travel-time costs for OSRM
+├── templates/index.html         # Page structure and controls
+├── static/
+│   ├── app.js                   # Map, address search, route drawing, and user actions
+│   └── style.css                # Page layout and appearance
+├── tests/
+│   ├── test_api.py              # Page and station API checks
+│   ├── test_routing.py          # Route validation and address-search checks
+│   ├── test_download_osm.py     # Data selection, preparation, and cache checks
+│   ├── test_import.py           # Snapshot validation and database-import checks
+│   ├── test_run.py              # Startup, shutdown, and recovery checks
+│   ├── test_osrm_integration.py # Optional checks using real Osmium and OSRM
+│   └── fixtures/routing.osm     # Tiny road network used by those checks
+├── .github/workflows/tests.yml  # Configure automated tests on GitHub
+├── data/                        # Local downloads, filtered data, and prepared graphs
+├── .venv/                       # Local Python environment and installed packages
+├── .local/                      # Launcher lock and native MongoDB storage
+└── .tools/                      # Optional locally installed native tools
+```
 
-| Operating system | MongoDB setup |
-| --- | --- |
-| Windows | Follow the [official installer guide](https://www.mongodb.com/docs/v8.0/tutorial/install-mongodb-on-windows/). Select **Install MongoD as a Service**. Compass is optional. |
-| Linux | Follow the [official guide for your distribution](https://www.mongodb.com/docs/v8.0/administration/install-on-linux/) and start the `mongod` service. |
-| macOS | Follow the [official Homebrew guide](https://www.mongodb.com/docs/v8.0/tutorial/install-mongodb-on-os-x/), or use the [official archive](https://www.mongodb.com/docs/v8.0/tutorial/install-mongodb-on-os-x-tarball/) if Homebrew is unavailable or unsupported. |
+The last four directories are local and ignored by Git. They are created or
+supplied as needed. Docker stores MongoDB's database in a named volume, separate
+from `data/`; the road graph stays in files rather than in MongoDB.
 
-MongoDB must be running locally on port 27017 before importing data or starting
-the application. The project needs the server, `mongod`; the MongoDB shell,
-Compass and database command-line tools are optional.
+## Start and stop
 
-Clone the GitHub repository and run the remaining commands from its root:
+Install **Git**, **Python 3.12 or newer**, and the Docker software for your system.
+Docker must be running, and `docker info` must succeed.
+
+| System | Docker prerequisite | Start from the project directory |
+| --- | --- | --- |
+| macOS | [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) | `python3 run.py` |
+| Windows | [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) with Linux containers | `py run.py` |
+| Linux | [Docker Engine](https://docs.docker.com/engine/install/) accessible to your user | `python3 run.py` |
+
+Check your command's version with `python3 --version` or `py --version` first.
+The command name depends on your installation: Windows can also use `python` or
+`python3` when it selects a compatible interpreter. `py -3.12 run.py` explicitly
+selects Python 3.12 when several versions are installed; the version flag is not
+required if the default is suitable. On macOS/Linux, `python3.12` can similarly
+select a specific installation.
 
 ```text
 git clone https://github.com/SilverXFran131/Gruppe1_Pm3.git
 cd Gruppe1_Pm3
 ```
 
-If MongoDB is installed as a service, start that service using your operating
-system's installation guide. For a manual archive installation extracted to
-`.tools/mongodb`, run the following from the project root in a separate terminal
-on Linux or macOS:
+Run the command for your system from that directory. There is no need to
+activate `.venv` or open separate service terminals. Open
+[http://127.0.0.1:5001](http://127.0.0.1:5001) after the terminal prints **App ready**.
 
-```bash
-mkdir -p .local/mongodb
-.tools/mongodb/bin/mongod --dbpath .local/mongodb --bind_ip 127.0.0.1 --port 27017
+**Keep the terminal open. Press Ctrl+C once and wait for cleanup to finish.**
+Downloads, completed source filters, prepared graphs, and database storage are
+kept. Closing the terminal or force-quitting the launcher can interrupt cleanup;
+the next Docker launch recovers verified leftover containers owned by this
+checkout. If cleanup cannot be confirmed, the launcher reports it and preserves
+files that a process may still be writing. Restore Docker connectivity before
+retrying.
+
+| Service | Default local address | Override |
+| --- | --- | --- |
+| Flask web app | `http://127.0.0.1:5001` | `--port` |
+| OSRM routing | `http://127.0.0.1:5002` | `--osrm-port` |
+| MongoDB | `mongodb://127.0.0.1:27018` | `--mongo-port` |
+
+The ports must be different and available. Services bind to localhost for local
+development. If `MONGODB_URI` is set, the launcher uses that database and leaves
+its server running on shutdown. Otherwise it starts its own MongoDB instance.
+
+The first preparation downloads several gigabytes and builds the road graph;
+subsequent launches reuse matching prepared data. Address search, map tiles,
+and frontend libraries loaded from CDNs still need an internet connection.
+
+## What happens on startup
+
+This diagram shows the normal `run.py` path. The expensive preparation branch
+runs only when matching prepared data is missing or a refresh is requested.
+
+```mermaid
+flowchart TD
+    Start["run.py: prepare Python<br/>Check tools and ports"] --> Cached{"Reuse saved<br/>data?"}
+    Cached -->|Yes| Mongo["Connect to MongoDB<br/>Start it if needed"]
+    Cached -->|No| Prepare["Prepare missing data<br/>Download, filter, build graph"]
+    Prepare --> Mongo
+    Mongo --> Import["Import changed snapshots"]
+    Import --> Services["Start OSRM, then Flask"]
+    Services --> Ready["Ready: localhost:5001"]
+    Ready --> Stop["Ctrl+C stops services<br/>Saved data is kept"]
 ```
 
-On Windows, create `.local/mongodb` and use
-`.\.tools\mongodb\bin\mongod.exe` from the extracted archive with the same options.
-If `mongod` is installed on your PATH, use `mongod` in place of the archive path.
-Keep this terminal open while using the app. The server runs in the foreground;
-press **Ctrl+C** in that terminal to stop it. An already imported database stays
-saved in `.local/mongodb` between runs. Start Flask in a second terminal.
+`--prepare-only` exits after data preparation/reuse, before MongoDB and the web
+app start. Failures also enter cleanup. Progress messages name each stage and
+report its elapsed time; the routing tools' Docker timestamps use UTC.
 
-Create a project-local Python environment.
+Preparation lives in `src/download_osm.py`:
 
-**Linux / macOS:**
+1. Select dated Geofabrik extracts covering the routing area.
+2. Reuse verified downloads or download missing files.
+3. Use Osmium to keep roads, turn restrictions, and amenity points in each source,
+   including their referenced objects and tags.
+4. Merge those smaller files and crop them to the outer bounding box.
+5. Export amenity points from the inner box, then check the road references.
+6. Run `osrm-extract`, `osrm-partition`, and `osrm-customize` in sequence.
+7. Publish a completed build and its manifest for later reuse.
 
-```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
+Geofabrik supplies regional copies of OpenStreetMap data. Osmium processes those
+files; OSRM turns the road network into a graph optimized for route queries.
+These preparation commands finish before the application starts serving routes.
+
+## How the running system connects
+
+Arrows show which component requests data or reads a file; responses return to
+the caller. `run.py` manages the local services' lifecycle. Preparation is shown
+in the startup diagram above, rather than mixed into the request flow below.
+
+```mermaid
+flowchart TD
+    Browser["Browser<br/>Leaflet map and controls"]
+    Flask["Flask :5001<br/>Web page and API"]
+    Mongo[("MongoDB :27018<br/>Amenity documents")]
+    OSRM["OSRM :5002<br/>Driving routes"]
+    Graph["Prepared graph files<br/>data/routing/builds/"]
+    Search["geo.admin.ch<br/>External address search"]
+    Web["External map tiles<br/>and library CDNs"]
+    Browser -->|Page and API requests| Flask
+    Browser -->|Images and libraries| Web
+    Flask -->|Station queries| Mongo
+    Flask -->|Route requests| OSRM
+    Flask -->|Address queries| Search
+    OSRM -->|Reads| Graph
 ```
 
-**Windows Command Prompt:**
+Python handles validation, importing, and API calls. It does not implement a
+second pathfinding algorithm or store the road graph in a second database.
+Chart.js currently has no statistics service behind it; that is a later slice.
 
-```bat
-py -3.12 -m venv .venv
-.venv\Scripts\activate.bat
-```
+## Processes, threads, and locks
 
-If using PowerShell, activate with `.venv\Scripts\Activate.ps1`. If script
-execution is restricted, use `.venv\Scripts\python.exe` in place of `python`
-in the commands below.
+A **process** is a running program. **Threads** are execution paths within a
+process and can share its memory. The main application pieces are:
 
-Install dependencies, including pytest:
+| Process | When it runs | Responsibility |
+| --- | --- | --- |
+| Python `run.py` | Setup through shutdown | Orchestrates preparation, imports data, and hosts Flask/Werkzeug in the same process. |
+| Osmium and OSRM preparation tools | Only while preparing data, one command at a time | Filter maps and build the graph, then exit. |
+| `osrm-routed` | While the app is running | Answer driving-route requests using the prepared graph. |
+| `mongod` | While the managed database is running | Store and query amenity documents. An external database may outlive the app. |
+| Browser | While the page is open | Display the map and send API requests. |
+
+In Docker mode, each preparation command runs in a temporary container; OSRM
+and MongoDB each run in their own service container. There are also host-side
+Docker CLI processes and the Docker engine. Native mode starts the tool and
+service executables directly. `download_osm.py` and `import_osm.py` are called as
+Python functions by the launcher, not kept running as separate services.
+
+Within the Python process, setup/importing run on the main thread. Once the app
+is ready, that thread monitors services and handles shutdown. A server thread
+runs Werkzeug's request loop, and request threads handle concurrent HTTP calls.
+PyMongo and other libraries can create additional background threads, so there
+is no fixed total thread count.
+
+OSRM is configured with **two worker threads** by default; `--osrm-threads`
+changes this for preparation and serving. Osmium uses a bounded worker pool and
+small queues. Worker settings do not describe every internal thread a tool may
+create. Docker also limits preparation CPU usage to two CPUs for Osmium and to
+`--osrm-threads` CPUs for OSRM.
+
+Two application locks protect shared work:
+
+- `run.py` uses an OS file lock on `.local/app.lock` during environment setup and
+  throughout the application session. Competing launchers in the same checkout
+  fail instead of changing the same files or recovering each other's containers.
+  Unix uses `fcntl.flock`; Windows uses `msvcrt.locking`. The file may remain after
+  shutdown; its existence alone does not mean the OS lock is held.
+- `routing.py` uses `threading.Lock` around the shared address-search cache.
+  Request threads briefly wait while another thread reads/updates cache entries
+  and their recency order. The geo.admin.ch network call happens outside the
+  lock. This cache holds up to 256 queries for one hour and is lost on restart.
+
+## Region, saved data, and refresh
+
+A **bounding box** (`bbox`) is a rectangle in **south, west, north, east** order.
+The inner box defines where users may choose route endpoints. Its default is
+**45.3, 5.5, 48.3, 11.0**, covering Switzerland, Liechtenstein, and nearby parts
+of France, Germany, Italy, and Austria.
 
 ```text
-python -m pip install -r requirements.txt
+python3 run.py --bbox 47.4 7.3 47.9 8.0 --padding 0.2
 ```
 
-Place the supplied course export at `data/osm-output.json` (create the `data`
-folder first), or substitute the path to your own copy:
+Use your configured Python command on Windows, for example `py` instead of
+`python3`. The outer road box is derived from the inner box. Default padding
+`0.1` adds 10% of the inner height to both north and south, and 10% of its width
+to both west and east. This permits driving detours outside the selectable area.
+Changing the bounds or padding prepares the corresponding data; use the same
+arguments on subsequent launches to reuse it.
+
+| Saved item | Location | Reuse behavior |
+| --- | --- | --- |
+| Original downloads and verification records | `data/sources/` | Unchanged verified files avoid downloading and full checksum reads. |
+| Selected source date and files | `data/routing/sources.json` | Retries keep the same dated sources after an interruption. |
+| Completed per-source filters | `data/routing/filtered/` | Reused after a later merge or graph-building failure. |
+| Finished graph and amenity snapshot | `data/routing/builds/<build-id>/` | `data/routing/manifest.json` selects a completed build matching the settings and profile. |
+| Imported amenities and import markers | MongoDB | Matching snapshot hashes normally skip repeated database writes. |
+
+Source downloads are checksum-checked while streaming to disk. Their verification
+records include size and filesystem timestamps; matching metadata skips a full
+reread. This is a cache check, not a fresh integrity scan. `--verify-data` forces
+source checks again. Import checks still read the snapshot to calculate its
+hash, even when database writes can be skipped.
+
+Completed source filters survive retries, but unfinished merge/crop/graph work
+may need to run again. Original source files are retained for future analysis.
+All `data/` paths follow `--data-dir` when supplied.
+
+| Option | Use |
+| --- | --- |
+| `--refresh` | Select newer OSM sources and rebuild the prepared network. |
+| `--snapshot-date YYYY-MM-DD` | Select a common dated Geofabrik snapshot. |
+| `--source-pbf /path/to/region.osm.pbf` | Use a local extract covering the outer box, with complete road references. |
+| `--prepare-only` | Prepare data and exit without starting application services. |
+| `--course-file /path/to/osm-output.json` | Import an optional course snapshot before regional amenities. Otherwise `data/osm-output.json` is used if present. |
+| `--reimport` | Repeat imports even when snapshot hashes match. |
+| `--verify-data` | Recheck source checksums and map-date headers. |
+| `--data-dir /path/to/data` | Choose where downloads and prepared files are stored. |
+
+The course snapshot is not downloaded automatically. Use `python3 run.py --help`
+for all options.
+
+## Using the map and API
+
+Choose endpoints using address search, a map click, coordinates, or a charging
+station popup. Calculate a route, swap endpoints, or clear the selection.
+geo.admin.ch address search covers **Switzerland and Liechtenstein**; elsewhere
+in the configured box, use map clicks or coordinates.
+
+OSRM connects each endpoint to a drivable road within **250 metres**. The map
+shows these access points and any offsets; dashed connections are not driven
+segments and are excluded from the displayed time and distance.
+
+The `public-car-duration-v1` profile minimizes modeled driving time using OSRM's
+Multi-Level Dijkstra routing. It uses speed tags, road-class estimates, and
+modeled turn delays, respecting supported one-way and turn restrictions.
+Private, destination-only, customer-only, and other explicitly restricted roads
+are excluded. Toll roads are allowed; ferries and car trains are excluded.
+Times do not include live traffic. Departure-time access restrictions, current
+closures, charger availability, and charging prices are not evaluated.
+
+| Endpoint | Result |
+| --- | --- |
+| `GET /api/stations` | Charging nodes without explicit `motorcar=no` or `motor_vehicle=no`. |
+| `GET /api/geocode?q=...` | Up to five address candidates with a label, latitude, and longitude. |
+| `GET /api/routing-info` | Selectable/routing bounds, snapping limit, and dataset metadata. |
+| `POST /api/routes` | Given `origin` and `destination` with numeric `lat`/`lon`, return route geometry, metres, seconds, and requested/snapped endpoints. |
+
+GeoJSON route geometry uses **longitude, latitude** order. Request objects use
+named `lat`/`lon` fields. Invalid input, unsupported locations, disconnected
+roads, and unavailable services have distinct errors. Station, address-search,
+and routing errors are displayed independently.
+
+Imports validate IDs, coordinates, and BSON documents before writing. Documents
+store string `_id`, numeric `lat`/`lon`, and original fields under `tags`, including
+dotted OSM tag names. Batched upserts update matching IDs without duplicates;
+records absent from a later snapshot are not deleted. Regional amenities take
+precedence over the optional course snapshot for matching IDs. Amenities mapped
+only as ways or relations are not included in this point-based import.
+
+## Optional tools and native installation
+
+The normal startup uses Geofabrik. The older Overpass downloader remains
+available for small manual charging-node supplements. With `.venv` active:
 
 ```text
-python -m src.import_osm data/osm-output.json
-python -m flask --app src.app run --port 5001 --debug
-```
-
-Open [http://127.0.0.1:5001](http://127.0.0.1:5001). Activate `.venv` again in
-each new terminal before running project commands. Map tiles and frontend CDN
-libraries need internet access; station records come from MongoDB.
-
-The default connection is `mongodb://127.0.0.1:27017`, database `ev_charging`,
-collection `amenities`. To use another server, set `MONGODB_URI` before running
-the importer or Flask:
-
-```bash
-# Linux / macOS
-export MONGODB_URI='mongodb://127.0.0.1:27017'
-```
-
-```powershell
-# Windows PowerShell
-$env:MONGODB_URI='mongodb://127.0.0.1:27017'
-```
-
-```bat
-rem Windows Command Prompt
-set MONGODB_URI=mongodb://127.0.0.1:27017
-```
-
-## Cross-border station data
-
-The Leaflet basemap already covers other countries and has no Swiss border
-restriction. Markers depend on the imported snapshot.
-
-For Switzerland and nearby border areas, download a small charging-node
-snapshot and import it alongside the complete course dataset:
-
-```text
-python -m src.download_osm data/charging-region.json
+python -m src.download_osm data/charging-region.json --bbox 47.4 7.3 47.9 8.0
 python -m src.import_osm data/charging-region.json
 ```
 
-The default rectangle is south 45.3, west 5.5, north 48.3, east 11.0. It includes
-Switzerland, Liechtenstein and nearby parts of France, Germany, Italy and
-Austria. It does not cover those larger
-countries in full. Adjust the rectangle if needed, in **south, west, north,
-east** order; for example, a smaller Basel area:
+For imports into the launcher's database, set `MONGODB_URI` to
+`mongodb://127.0.0.1:27018` first. Standalone scripts otherwise default to port
+27017.
 
-```text
-python -m src.download_osm data/basel.json --bbox 47.4 7.3 47.9 8.0
-python -m src.import_osm data/basel.json
-```
+To use `--backend native`, install **MongoDB Community 8.0**, **Osmium Tool**, and
+**OSRM 26.10.0**. Put `mongod`, `osmium`, `osrm-extract`, `osrm-partition`,
+`osrm-customize`, and `osrm-routed` on `PATH`. The launcher also recognizes
+`.tools/mongodb/bin/mongod` from the older macOS/Linux setup.
 
-This is a manual [Overpass](https://dev.overpass-api.de/overpass-doc/en/full_data/bbox.html)
-download, not a service called by each browser request. If the public server is
-busy, retry later. The downloader validates the response before replacing the
-output file. The existing importer then imports **every node in that file**.
-Overlapping OSM IDs are updated rather than duplicated.
-
-The supplemental query requests charging nodes only. All amenities in the
-original course export remain stored. Both datasets use OSM nodes; charging
-facilities mapped only as ways or relations are not included.
-
-The files have different purposes:
-
-| Source file | Contents |
+| System | Native installation guidance |
 | --- | --- |
-| Course `osm-output.json` | Amenity points, including charging stations, restaurants, parking, toilets and benches. |
-| `charging-region.json` | Charging points downloaded for the selected rectangle, including nearby border areas. |
+| macOS | Homebrew provides `osrm-backend` and `osmium-tool`; check that OSRM matches the pinned version. Follow the [MongoDB macOS guide](https://www.mongodb.com/docs/v8.0/tutorial/install-mongodb-on-os-x/). Package availability depends on OS and CPU; a source build may be needed. |
+| Linux | Follow the [MongoDB distribution guide](https://www.mongodb.com/docs/v8.0/administration/install-on-linux/), install Osmium Tool, and build/install the pinned version using the [OSRM build instructions](https://github.com/Project-OSRM/osrm-backend/wiki/Building-OSRM). |
+| Windows | Use WSL2 and follow the Linux instructions inside WSL. Direct Windows execution requires compatible native builds of all tools and their dependencies. |
 
-The rectangle also covers the course area, so some charging IDs appear in both
-files. Import the course file first and the regional file second to update those
-records. The regional file can supply the charging map by itself, but it cannot
-replace the course file's other amenities for later analysis.
-
-Importing the complete course file does not import the entire worldwide OSM
-database. It contains point records, not road geometries or a routing network.
-Roads visible on the map come from OSM map tiles fetched by the browser.
-
-## Architecture and project structure
-
-**Load data once, or refresh it manually:**
-
-```mermaid
-flowchart TB
-    Course["Course JSON file<br/>Charging stations and other amenity points"]
-    Download["download_osm.py<br/>Get charging points from OSM / Overpass<br/>Switzerland and nearby border areas"]
-    Regional["data/charging-region.json<br/>Downloaded charging points"]
-    Import["import_osm.py<br/>Check the file and save every point"]
-    Database[("MongoDB<br/>Saved points and their tags")]
-
-    Download -->|Write a JSON file| Regional
-    Course --> Import
-    Regional --> Import
-    Import -->|Add new IDs and update matching IDs| Database
-```
-
-The JSON files are inputs to the importer. The download and import scripts stop
-when they finish; they do not need to keep running while the app is open.
-
-**Use the application:**
-
-```mermaid
-flowchart TB
-    Browser["Browser<br/>Show the map, station markers and popups"]
-    Flask["Flask - src/app.py<br/>Serve the webpage, files and station API"]
-    Database[("MongoDB<br/>Saved points and their tags")]
-    Tiles["OSM map tile service<br/>Map images showing roads and borders"]
-
-    Browser -->|Open the page or request /api/stations| Flask
-    Flask -->|Return HTML, CSS, JavaScript or station JSON| Browser
-    Flask -->|Find charging points with no explicit car restriction| Database
-    Database -->|Return matching station records| Flask
-    Browser -->|Request map images| Tiles
-    Tiles -->|Return map images| Browser
-```
-
-The browser first loads the page, then its JavaScript requests stations from
-`GET /api/stations`. Flask reads the same MongoDB database shown above and sends
-the matching records to the browser. The browser gets map images directly from
-the OSM tile service; those images are separate from the saved station records.
-
-MongoDB and Flask are the two running server processes. Flask handles both the
-webpage and the API, so no additional API server is needed.
+Supply the matching upstream OSRM `profiles` directory containing `car.lua` and
+`lib/`, not the project's custom profile file:
 
 ```text
-Gruppe1_Pm3/
-├── src/
-│   ├── __init__.py
-│   ├── app.py              # Page and station API
-│   ├── database.py         # Shared MongoDB connection
-│   ├── import_osm.py       # Full JSON snapshot import
-│   └── download_osm.py     # Manual regional charging download
-├── templates/index.html
-├── static/
-│   ├── app.js              # Fetch stations and render the map
-│   └── style.css
-├── tests/                  # Offline pytest tests
-├── .github/workflows/tests.yml
-├── requirements.txt        # Flask, PyMongo and pytest
-└── README.md
+python3 run.py --backend native --osrm-profile-dir /path/to/osrm-backend/profiles
 ```
 
-The following folders are local and ignored by Git:
+On direct Windows installations, for example:
 
-| Folder | Contents |
+```text
+py run.py --backend native --osrm-profile-dir "C:\tools\osrm-backend\profiles"
+```
+
+`OSRM_PROFILE_DIR` can supply the same directory. Native mode still manages
+startup and Ctrl+C shutdown. Installing a Python OSRM HTTP client does not
+install the command-line tools needed for graph preparation.
+
+Docker MongoDB uses the named volume `pm3-<checkout hash>-mongo`; native MongoDB
+uses `.local/mongodb-app`. Switching backends imports into separate database
+storage. Keep downloaded data, generated graphs, database files, binaries, and
+credentials out of Git.
+
+## Tests and observed results
+
+After the environment is created, run the offline tests:
+
+```text
+# macOS / Linux
+.venv/bin/python -m pytest
+
+# Windows
+.venv\Scripts\python.exe -m pytest
+```
+
+To test before launching, create `.venv` with `python3 -m venv .venv` or
+`py -m venv .venv`, then use that environment's Python with
+`-m pip install -r requirements.txt`.
+
+The optional integration checks build and query a tiny real road graph:
+
+```text
+docker build -t pm3-routing-test -f Dockerfile.routing .
+```
+
+Set `OSRM_INTEGRATION=1`, then run the environment's Python with
+`-m pytest tests/test_osrm_integration.py`. `OSRM_IMAGE` can select an existing
+routing image. These checks download no map data and write no MongoDB records.
+GitHub Actions is configured to run offline tests on Linux, Windows, and macOS,
+and the Docker integration checks on Linux.
+
+| Observation | What it establishes |
 | --- | --- |
-| `.venv/` | Python interpreter and installed project packages. |
-| `data/` | Source JSON files used for importing or rebuilding the database. This is separate from MongoDB's own storage. |
-| `.tools/` | Optional manually downloaded MongoDB programs and their license files. `mongod` runs the database; `mongos` is an unused cluster router supplied in the archive. These programs are specific to an operating system. |
-| `.local/` | Optional MongoDB storage: imported records, indexes, recovery files and logs. These are database files, not the original JSON. |
+| Offline tests and the two real Osmium/OSRM integration checks have passed locally. | Validation, routing rules, overlapping-source handling, cache reuse, and launcher cleanup are covered. |
+| Default-region preparation has produced a published manifest, graph files, and amenity snapshot. | The regional preparation pipeline completed; this does not establish a portable RAM requirement or browser performance. |
+| Keeping unrelated OSM data through processing made preparation expensive. | Filtering each source before merging reduced the data carried into later stages. |
+| Earlier regional builds were killed for running out of memory, including after filtering and reducing worker threads. | Those optimizations alone do not guarantee a graph will fit; compressed file size is not a RAM estimate. |
+| Cloud-only project/environment files caused failed reads and Python imports. | Source files and the Python environment must be locally available before startup. |
 
-A normal native MongoDB installation uses its own program and storage locations,
-so teammates do not need `.tools/` or `.local/`. The application connects through
-`MONGODB_URI` and does not depend on either folder. Keep any existing database
-storage until its data has been backed up or moved. Do not commit database files,
-downloaded binaries, raw datasets or credentials.
+A confirmed Docker out-of-memory message concerns RAM, not the disk-image size
+limit. Swap can provide slower extra memory; increasing disk capacity alone does
+not resolve RAM exhaustion. Exit code 137 by itself only establishes that the
+process was killed. Detailed RAM requirements and a budget for normal operation
+have not yet been established. Silent periods during OSRM extraction can occur;
+its last log line is not a progress percentage.
 
-`data/` is simply a convenient place for import source files; they can also live
-elsewhere. Flask reads MongoDB, so these JSON files are not needed to run the app
-after importing. Keep a copy for rebuilding the database or repeating an import.
+For a browser smoke check, start the app, find two addresses, calculate a route,
+try map-selected endpoints, then verify Ctrl+C cleanup and reuse on the next
+launch. This remains separate from the automated synthetic checks.
 
-## Import and API behavior
-
-The importer validates all IDs, coordinates and BSON documents before writing.
-It stores numeric `lat`/`lon`, a string `_id`, and all remaining source fields
-unchanged under `tags`, including literal dotted keys. Imports use batched
-upserts and an index on `tags.amenity`. Repeating an import does not create
-duplicates. Importing an overlapping ID replaces that record with the supplied
-version; records absent from a later file are not automatically deleted.
-
-`GET /api/stations` returns:
-
-```json
-{"stations": [{"id": "123", "lat": 47.5, "lon": 8.7, "tags": {"amenity": "charging_station"}}]}
-```
-
-The query selects `amenity=charging_station` and excludes explicit `motorcar=no`
-or `motor_vehicle=no`. Missing vehicle tags remain included, without a country
-filter. Empty results return HTTP 200 with `{"stations": []}`; an unavailable
-MongoDB returns HTTP 503 with an error message. The map shows loading, empty
-and error states, a retry action, and safely rendered station popups.
-
-The original course snapshot contains **314,567 nodes** and yields **3,302
-candidate charging nodes**. These baseline counts change when supplemental data
-is imported. The loaded-record count always reflects the current API response.
-
-## Tests and GitHub
-
-```text
-python -m pytest
-```
-
-Run from the repository root. Pytest discovers the `test_*.py` files in `tests/`
-automatically.
-
-Tests use pytest fixtures, parametrization and plain assertions. MongoDB and
-network requests are mocked, so tests require neither a running database nor
-a downloaded dataset. They cover import validation, tag preservation, upserts,
-API behavior, page/assets and the regional downloader.
-
-The GitHub Actions workflow runs these tests with Python 3.12 on Linux, Windows
-and macOS when changes are pushed or a pull request is opened. It does not deploy
-the application. For a manual integration check, import data, start Flask and
-confirm that the API count matches the map and border-area markers appear.
+Map and road data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+Address data © swisstopo, subject to the
+[geo.admin.ch terms of use](https://www.geo.admin.ch/en/general-terms-of-use-fsdi).
