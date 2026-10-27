@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic data: three disconnected road networks near 47 N, 8 E. -->
+<osm version="0.6" generator="PM3 routing integration fixture">
+  <node id="1" lat="47.0000" lon="8.0000" version="1"/>
+  <node id="2" lat="47.0000" lon="8.0100" version="1"/>
+  <node id="3" lat="47.0100" lon="8.0000" version="1">
+    <tag k="barrier" v="cattle_grid"/>
+    <tag k="access" v="yes"/>
+  </node>
+  <node id="4" lat="47.0100" lon="8.0100" version="1"/>
+  <node id="5" lat="47.0001" lon="8.0050" version="1"/>
+  <node id="6" lat="47.0002" lon="8.0050" version="1"/>
+  <node id="7" lat="47.0003" lon="8.0050" version="1"/>
+  <node id="8" lat="47.0004" lon="8.0050" version="1"/>
+  <node id="9" lat="47.0005" lon="8.0050" version="1"/>
+  <node id="11" lat="47.0000" lon="8.0300" version="1"/>
+  <node id="12" lat="47.0000" lon="8.0400" version="1"/>
+  <node id="13" lat="47.0100" lon="8.0400" version="1"/>
+  <node id="14" lat="47.0100" lon="8.0300" version="1"/>
+  <node id="21" lat="47.0000" lon="8.0600" version="1"/>
+  <node id="22" lat="47.0000" lon="8.0700" version="1"/>
+  <node id="23" lat="47.0000" lon="8.0800" version="1"/>
+  <node id="24" lat="47.0100" lon="8.0700" version="1"/>
+  <node id="25" lat="47.0100" lon="8.0800" version="1"/>
+  <node id="701" lat="47.0150" lon="8.0500" version="1">
+    <tag k="amenity" v="charging_station"/>
+    <tag k="name" v="Synthetic charger"/>
+  </node>
+  <node id="702" lat="47.0150" lon="8.1050" version="1">
+    <tag k="amenity" v="cafe"/>
+    <tag k="name" v="Outside selectable region"/>
+  </node>
+  <!-- Unrelated features inside the crop must never reach OSRM. -->
+  <node id="1001" lat="47.0200" lon="8.0200" version="1"/>
+  <node id="1002" lat="47.0200" lon="8.0210" version="1"/>
+  <node id="1003" lat="47.0210" lon="8.0210" version="1"/>
+  <node id="1004" lat="47.0210" lon="8.0200" version="1"/>
+  <node id="1005" lat="47.0200" lon="8.0400" version="1"/>
+  <node id="1006" lat="47.0200" lon="8.0410" version="1"/>
+  <node id="1007" lat="47.0210" lon="8.0410" version="1"/>
+  <node id="1008" lat="47.0210" lon="8.0400" version="1"/>
+  <!-- The direct road is shorter but slower than the public northern detour. -->
+  <way id="100" version="1">
+    <nd ref="1"/><nd ref="2"/>
+    <tag k="highway" v="residential"/><tag k="maxspeed" v="5"/>
+  </way>
+  <way id="101" version="1">
+    <nd ref="1"/><nd ref="3"/><nd ref="4"/><nd ref="2"/>
+    <tag k="highway" v="primary"/><tag k="maxspeed" v="100"/>
+    <tag k="toll" v="yes"/>
+  </way>
+  <!-- Every forbidden alternative would otherwise beat that public detour. -->
+  <way id="102" version="1">
+    <nd ref="1"/><nd ref="5"/><nd ref="2"/>
+    <tag k="highway" v="residential"/><tag k="maxspeed" v="130"/>
+    <tag k="access" v="private"/>
+  </way>
+  <way id="103" version="1">
+    <nd ref="1"/><nd ref="6"/><nd ref="2"/>
+    <tag k="highway" v="primary"/><tag k="maxspeed" v="130"/>
+    <tag k="hov" v="designated"/>
+  </way>
+  <way id="104" version="1">
+    <nd ref="1"/><nd ref="7"/><nd ref="2"/>
+    <tag k="route" v="ferry"/><tag k="duration" v="00:01"/>
+  </way>
+  <way id="105" version="1">
+    <nd ref="1"/><nd ref="8"/><nd ref="2"/>
+    <tag k="highway" v="residential"/><tag k="maxspeed" v="130"/>
+    <tag k="access" v="destination"/>
+  </way>
+  <way id="106" version="1">
+    <nd ref="1"/><nd ref="9"/><nd ref="2"/>
+    <tag k="route" v="shuttle_train"/><tag k="duration" v="00:01"/>
+  </way>
+  <!-- The lower road permits only eastbound driving. -->
+  <way id="200" version="1">
+    <nd ref="11"/><nd ref="12"/>
+    <tag k="highway" v="residential"/><tag k="maxspeed" v="30"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="201" version="1">
+    <nd ref="12"/><nd ref="13"/><nd ref="14"/><nd ref="11"/>
+    <tag k="highway" v="residential"/><tag k="maxspeed" v="50"/>
+  </way>
+  <!-- A no-straight-on relation requires the northern detour eastbound. -->
+  <way id="300" version="1">
+    <nd ref="21"/><nd ref="22"/>
+    <tag k="highway" v="residential"/><tag k="maxspeed" v="50"/>
+  </way>
+  <way id="301" version="1">
+    <nd ref="22"/><nd ref="23"/>
+    <tag k="highway" v="residential"/><tag k="maxspeed" v="50"/>
+  </way>
+  <way id="302" version="1">
+    <nd ref="22"/><nd ref="24"/><nd ref="25"/><nd ref="23"/>
+    <tag k="highway" v="residential"/><tag k="maxspeed" v="50"/>
+  </way>
+  <way id="500" version="1">
+    <nd ref="1001"/><nd ref="1002"/><nd ref="1003"/><nd ref="1004"/><nd ref="1001"/>
+    <tag k="building" v="yes"/>
+  </way>
+  <way id="501" version="1">
+    <nd ref="1005"/><nd ref="1006"/><nd ref="1007"/><nd ref="1008"/><nd ref="1005"/>
+    <tag k="landuse" v="forest"/>
+  </way>
+  <relation id="400" version="1">
+    <member type="way" ref="300" role="from"/>
+    <member type="node" ref="22" role="via"/>
+    <member type="way" ref="301" role="to"/>
+    <tag k="type" v="restriction"/><tag k="restriction:motorcar" v="no_straight_on"/>
+  </relation>
+  <relation id="600" version="1">
+    <member type="way" ref="501" role="outer"/>
+    <tag k="type" v="multipolygon"/><tag k="landuse" v="forest"/>
+  </relation>
+</osm>
