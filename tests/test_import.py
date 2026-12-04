@@ -143,7 +143,7 @@ def test_import_batches_upserts_and_adds_amenity_index():
     collection.bulk_write.side_effect = apply_operations
     assert import_module.import_documents(documents, collection, batch_size=2) == 3
     assert [len(call.args[0]) for call in collection.bulk_write.call_args_list] == [2, 1]
-    collection.create_index.assert_called_once_with("tags.amenity")
+    collection.create_index.assert_called_once_with([("tags.amenity", 1), ("lat", 1), ("lon", 1)])
     assert documents == original
 
     updated = deepcopy(documents)
@@ -160,7 +160,7 @@ def test_empty_snapshot_does_not_make_an_empty_bulk_write(write_json):
     collection = Mock()
     assert import_module.import_documents([], collection) == 0
     collection.bulk_write.assert_not_called()
-    collection.create_index.assert_called_once_with("tags.amenity")
+    collection.create_index.assert_called_once_with([("tags.amenity", 1), ("lat", 1), ("lon", 1)])
 
 
 @pytest.fixture
@@ -194,11 +194,14 @@ def test_unchanged_snapshot_skips_import_across_build_directories(write_json, im
     path = write_json({"nodes": [{"id": 1, "lat": 47, "lon": 8}]})
     collection, markers, documents, _ = import_store
     assert import_module.import_snapshot(path, collection) == (1, True)
+    collection.create_index.reset_mock()
     next_path = path.parent / "next-build" / path.name
     next_path.parent.mkdir()
     next_path.write_bytes(path.read_bytes())
 
     assert import_module.import_snapshot(next_path, collection) == (1, False)
+    # Upgrade an existing database even if its input snapshot did not change.
+    collection.create_index.assert_called_once_with(import_module.AMENITY_INDEX)
     assert documents["1"]["lat"] == 47
     collection.bulk_write.assert_called_once()
     markers.replace_one.assert_called_once()

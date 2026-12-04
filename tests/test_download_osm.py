@@ -428,7 +428,7 @@ def test_prepare_pipeline_crops_complete_roads_and_caches_the_graph(monkeypatch,
     tool.assert_not_called()
 
 
-@pytest.mark.parametrize("damage", ["missing_graph", "empty_graph", "invalid_manifest"])
+@pytest.mark.parametrize("damage", ["missing_graph", "empty_graph", "invalid_manifest", "missing_roads"])
 def test_prepare_rebuilds_missing_or_invalid_cache(preparation, damage):
     data, source, tool = preparation
     _, graph, _ = download_osm.prepare_data(data, tool, source_pbf=source)
@@ -437,6 +437,8 @@ def test_prepare_rebuilds_missing_or_invalid_cache(preparation, damage):
         metrics.unlink()
     elif damage == "empty_graph":
         metrics.write_bytes(b"")
+    elif damage == "missing_roads":
+        (graph.parent / "roads.osm.pbf").unlink()
     else:
         (data / "routing" / "manifest.json").write_text("{invalid")
     tool.reset_mock()

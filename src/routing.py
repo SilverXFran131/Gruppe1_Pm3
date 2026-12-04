@@ -74,11 +74,11 @@ def _nonnegative(value):
 def _unavailable(service):
     if service == "routing":
         return RoutingError(
-            "Routing is unavailable. Check that the prepared OSRM service is running.",
+            "Die Routenberechnung ist zurzeit nicht verfügbar.",
             "routing_unavailable", 503,
         )
     return RoutingError(
-        "Address search is temporarily unavailable. You can select a location on the map.",
+        "Die Adresssuche ist zurzeit nicht verfügbar. Bitte einen Punkt auf der Karte wählen.",
         "geocoding_unavailable", 503,
     )
 
@@ -169,14 +169,14 @@ class RoutingService:
             destination = _location(payload.get("destination"))
         except ValueError as error:
             raise RoutingError(
-                "Origin and destination must contain finite numeric lat and lon coordinates.",
+                "Start und Ziel benötigen gültige numerische Breiten- und Längengrade.",
                 "invalid_request", 400,
             ) from error
         south, west, north, east = self.bbox
         for point in (origin, destination):
             if not (south <= point["lat"] <= north and west <= point["lon"] <= east):
                 raise RoutingError(
-                    "Choose both locations inside the supported routing region.",
+                    "Bitte Start und Ziel innerhalb des erfassten Routengebiets wählen.",
                     "outside_region", 422,
                 )
         coordinates = ";".join(f"{point['lon']},{point['lat']}" for point in (origin, destination))
@@ -187,12 +187,12 @@ class RoutingService:
         data = _get_json(f"{self.osrm_url}/route/v1/driving/{coordinates}?{query}", "routing")
         if data.get("code") == "NoSegment":
             raise RoutingError(
-                "No drivable road was found within 250 metres of a selected location.",
+                "Im Umkreis von 250 Metern um den gewählten Ort wurde keine befahrbare Strasse gefunden.",
                 "no_segment", 422,
             )
         if data.get("code") == "NoRoute":
             raise RoutingError(
-                "No car route connects these locations in the prepared road data.",
+                "Im erfassten Strassennetz verbindet keine befahrbare Route diese Orte.",
                 "no_route", 422,
             )
         try:
@@ -223,7 +223,7 @@ class RoutingService:
                 distance = _nonnegative(waypoint["distance"])
                 if distance > MAX_SNAP_DISTANCE_M:
                     raise RoutingError(
-                        "No drivable road was found within 250 metres of a selected location.",
+                        "Im Umkreis von 250 Metern um den gewählten Ort wurde keine befahrbare Strasse gefunden.",
                         "no_segment", 422,
                     )
                 result[name] = {
@@ -238,7 +238,7 @@ class RoutingService:
         query = " ".join(query.split()) if isinstance(query, str) else ""
         if not query or len(query) > 200 or len(query.split()) > 10:
             raise RoutingError(
-                "Enter an address using at most 10 words and 200 characters.",
+                "Bitte eine Adresse mit höchstens 10 Wörtern und 200 Zeichen eingeben.",
                 "invalid_request", 400,
             )
         with self._cache_lock:

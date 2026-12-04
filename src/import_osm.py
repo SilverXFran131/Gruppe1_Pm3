@@ -12,7 +12,7 @@ from bson.errors import BSONError
 from pymongo import ReplaceOne
 from pymongo.errors import PyMongoError
 
-from .database import get_collection
+from .database import AMENITY_INDEX, get_collection
 
 
 def _coordinate(value, field, position):
@@ -89,7 +89,7 @@ def import_documents(documents, collection, batch_size=1000):
             for document in documents[start : start + batch_size]
         ]
         collection.bulk_write(operations, ordered=False)
-    collection.create_index("tags.amenity")
+    collection.create_index(AMENITY_INDEX)
     return len(documents)
 
 
@@ -111,13 +111,14 @@ def import_snapshot(path, collection, force=False):
     if not force and marker and marker.get("sha256") == digest:
         count = marker.get("count")
         if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
-            if count == 0:
-                return 0, False
             boundary_ids = {marker.get("first_id"), marker.get("last_id")}
-            if all(isinstance(node_id, str) and node_id for node_id in boundary_ids) and all(
-                collection.find_one({"_id": node_id}, {"_id": 1}) is not None
+            if count == 0 or all(
+                isinstance(node_id, str) and node_id
+                and collection.find_one({"_id": node_id}, {"_id": 1}) is not None
                 for node_id in boundary_ids
             ):
+                # Existing imports need the spatial query index on upgrade too.
+                collection.create_index(AMENITY_INDEX)
                 return count, False
 
     documents = _documents_from_data(json.loads(raw.decode("utf-8")))

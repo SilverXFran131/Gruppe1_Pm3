@@ -101,7 +101,7 @@ def test_missing_waypoint_and_excessive_snap_are_rejected(monkeypatch):
     data["waypoints"][0]["distance"] = 251
     mock_http(monkeypatch, data)
     service = routing.RoutingService()
-    with pytest.raises(routing.RoutingError, match="250 metres") as caught:
+    with pytest.raises(routing.RoutingError, match="250 Meter") as caught:
         service.route(POINTS)
     assert caught.value.code == "no_segment"
     data["waypoints"] = []

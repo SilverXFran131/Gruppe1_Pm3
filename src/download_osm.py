@@ -408,6 +408,20 @@ def cleanup_incomplete_data(data_dir):
         print(f"[Data] Removed {removed} unfinished outputs; downloaded and completed data are preserved.", flush=True)
 
 
+def _can_prepare_street_analysis(directory):
+    roads = directory / "roads.osm.pbf"
+    if roads.is_file() and roads.stat().st_size:
+        return True
+    from .street_graph import INDEX_NAME, valid_network
+    from .street_display import DISPLAY_INDEX, LEVELS, valid_display
+
+    # Compatible-charger fields can be repaired from the amenities snapshot.
+    # Recovering missing road classes needs the retained OSM way tags.
+    index = directory / INDEX_NAME
+    class_levels = [name for name, (rank, *_) in LEVELS.items() if rank is not None]
+    return valid_network(index) and valid_display(index / DISPLAY_INDEX, levels=class_levels)
+
+
 def prepare_data(data_dir, run_tool, bbox=DEFAULT_BBOX, padding=DEFAULT_PADDING,
                  refresh=False, snapshot_date=None, source_pbf=None, verify_data=False):
     """Download, filter each source, merge, crop and prepare MLD once per dataset.
@@ -445,7 +459,8 @@ def prepare_data(data_dir, run_tool, bbox=DEFAULT_BBOX, padding=DEFAULT_PADDING,
                 and all(isinstance(name, str) and Path(name).name == name for name in graph_files)
                 and all((directory / name).is_file() and (directory / name).stat().st_size > 0
                         for name in graph_files)
-                and (directory / "amenities.json").is_file()):
+                and (directory / "amenities.json").is_file()
+                and _can_prepare_street_analysis(directory)):
             cached_result = previous, directory / "roads.osrm", directory / "amenities.json"
             if not verify_data:
                 print("Using the prepared road graph and amenity snapshot.", flush=True)

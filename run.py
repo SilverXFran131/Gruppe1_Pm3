@@ -564,6 +564,9 @@ def main(argv=None):
                         refresh=args.refresh, snapshot_date=args.snapshot_date, source_pbf=args.source_pbf,
                         verify_data=args.verify_data,
                     )
+                from src.street_graph import prepare_heatmap
+                with stage("Preparing the street analysis index"):
+                    prepare_heatmap(graph.parent, amenities)
                 if args.prepare_only:
                     print(f"Prepared data: {graph.parent}", flush=True)
                     return 0

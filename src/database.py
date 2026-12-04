@@ -6,6 +6,12 @@ from pymongo import MongoClient
 
 
 _client = None
+STATION_QUERY = {
+    "tags.amenity": "charging_station",
+    "tags.motorcar": {"$ne": "no"},
+    "tags.motor_vehicle": {"$ne": "no"},
+}
+AMENITY_INDEX = [("tags.amenity", 1), ("lat", 1), ("lon", 1)]
 
 
 def get_collection():

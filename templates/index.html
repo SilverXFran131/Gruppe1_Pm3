@@ -1,148 +1,211 @@
 <!doctype html>
-<html lang="en">
+<html lang="de">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Plan a driving route and explore EV charging stations from OpenStreetMap data.">
-    <title>EV charging explorer</title>
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="description" data-i18n-content="Ladestationen in der Schweiz finden, Fahrten planen und die Ladeinfrastruktur untersuchen." content="Ladestationen in der Schweiz finden, Fahrten planen und die Ladeinfrastruktur untersuchen.">
+    <meta name="theme-color" content="#f7f7f1">
+    <title data-i18n="Ladeatlas · Schweiz">Ladeatlas · Schweiz</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <script defer src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-    <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+    <script defer src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='ui-copy.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='i18n.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='analysis.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='cantons.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='canton-pins.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='stations.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='streets.js') }}"></script>
     <script defer src="{{ url_for('static', filename='app.js') }}"></script>
   </head>
   <body>
-    <a class="skip-link" href="#main-content">Skip to route planner</a>
-    <div class="page-shell">
-      <header class="page-header">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true">↯</span>
-          <span>EV charging explorer</span>
+    {% macro copy(value) -%}<span data-i18n="{{ value }}">{{ value }}</span>{%- endmacro %}
+    {% macro icon(name) -%}<i class="icon icon-{{ name }}" aria-hidden="true"></i>{%- endmacro %}
+    {% macro endpoint(kind, label, placeholder, pick, results, lat, lon) %}
+    <fieldset class="endpoint endpoint-{{ kind }}">
+      <legend class="sr-only">{{ copy(label) }}</legend>
+      <div class="endpoint-line">
+        <label class="endpoint-name" for="{{ kind }}-search">{{ copy(label) }}</label>
+        <button id="{{ kind }}-pick" class="pick-button" type="button" aria-pressed="false"
+          title="{{ pick }}" data-i18n-title="{{ pick }}" aria-label="{{ pick }}" data-i18n-label="{{ pick }}">
+          {{ icon('crosshair') }}{{ copy('Auf Karte wählen') }}
+        </button>
+      </div>
+      <div class="search-box">
+        <input id="{{ kind }}-search" type="search" autocomplete="off" maxlength="200"
+          placeholder="{{ placeholder }}" data-i18n-placeholder="{{ placeholder }}"
+          aria-describedby="{{ kind }}-selected {{ kind }}-search-status">
+        <button id="{{ kind }}-search-button" class="search-button" type="button"
+          aria-label="Adresse suchen" data-i18n-label="Adresse suchen" title="Adresse suchen" data-i18n-title="Adresse suchen">{{ icon('search') }}</button>
+      </div>
+      <p id="{{ kind }}-search-status" class="search-status" role="status"></p>
+      <ul id="{{ kind }}-results" class="search-results" aria-label="{{ results }}" data-i18n-label="{{ results }}" hidden></ul>
+      <p id="{{ kind }}-selected" class="selected-point"></p>
+      <details id="{{ kind }}-coordinates" class="coordinate-details">
+        <summary>{{ copy('Koordinaten eingeben') }}</summary>
+        <div class="coordinate-row">
+          <label for="{{ kind }}-lat">{{ copy('Breitengrad') }}<input id="{{ kind }}-lat" type="number" step="any" min="-90" max="90" inputmode="decimal" placeholder="{{ lat }}"></label>
+          <label for="{{ kind }}-lon">{{ copy('Längengrad') }}<input id="{{ kind }}-lon" type="number" step="any" min="-180" max="180" inputmode="decimal" placeholder="{{ lon }}"></label>
         </div>
-        <span class="snapshot-label">OSM snapshot</span>
-      </header>
+      </details>
+    </fieldset>
+    {% endmacro %}
+    <a class="skip-link" href="#origin-search">{{ copy('Zur Adresseingabe') }}</a>
+    <header class="masthead">
+      <div class="wordmark">
+        <span class="brand-symbol" aria-hidden="true"><b></b><b></b><b></b></span>
+        <h1>Ladeatlas</h1>
+        <span class="brand-country">{{ copy('Schweiz') }}</span>
+      </div>
+      <nav class="view-switch" aria-label="Ansicht" data-i18n-label="Ansicht">
+        <button type="button" id="tab-map" data-panel="map" aria-pressed="false">{{ icon('map') }}{{ copy('Karte') }}</button>
+        <button type="button" id="tab-route" data-panel="route" aria-pressed="true" aria-controls="panel-route">{{ icon('route') }}{{ copy('Route') }}</button>
+        <button type="button" id="tab-statistics" data-panel="statistics" aria-pressed="false" aria-controls="panel-statistics">{{ icon('chart') }}{{ copy('Statistik') }}</button>
+      </nav>
+      <div class="preferences">
+        <label class="language-control">
+          {{ icon('globe') }}
+          <select id="language-select" aria-label="Sprache" data-i18n-label="Sprache">
+            <option value="de" lang="de" aria-label="Deutsch">DE</option>
+            <option value="fr" lang="fr" aria-label="Français">FR</option>
+            <option value="it" lang="it" aria-label="Italiano">IT</option>
+          </select>
+        </label>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-pressed="false" aria-label="Dunkelmodus" data-i18n-label="Dunkelmodus" title="Dunkelmodus" data-i18n-title="Dunkelmodus">
+          {{ icon('theme') }}
+        </button>
+      </div>
+    </header>
 
-      <main id="main-content">
-        <section class="intro" aria-labelledby="page-title">
-          <p class="eyebrow">Driving routes &amp; charging infrastructure</p>
-          <h1 id="page-title">Plan your drive.</h1>
-          <p class="intro-copy">Find a route by estimated driving time. Search for an address, choose points on the map, or use a charging station as your start or destination.</p>
-        </section>
+    <main id="main-content" class="atlas">
+      <div id="map" tabindex="0" aria-label="Interaktive Karte der Ladestationen und Routen" data-i18n-label="Interaktive Karte der Ladestationen und Routen"></div>
 
-        <section class="route-card" aria-labelledby="route-heading">
-          <div class="route-heading">
-            <h2 id="route-heading">Driving route</h2>
-            <p class="muted">Address search covers Switzerland and Liechtenstein.</p>
+      <aside id="workbench" class="workbench" aria-label="Kartenwerkzeuge" data-i18n-label="Kartenwerkzeuge">
+        <section id="panel-route" aria-labelledby="route-heading">
+          <div class="panel-head">
+            <h2 id="route-heading">{{ copy('Routenplaner') }}</h2>
+            <button id="swap-route" class="tool-button" type="button" title="Start und Ziel tauschen" data-i18n-title="Start und Ziel tauschen" aria-label="Start und Ziel tauschen" data-i18n-label="Start und Ziel tauschen">
+              {{ icon('swap') }}
+            </button>
           </div>
           <form id="route-form" novalidate>
-            <div class="route-endpoints">
-              <fieldset class="endpoint-fieldset">
-                <legend><span class="endpoint-badge origin-badge" aria-hidden="true">S</span> Start</legend>
-                <label for="origin-search">Start address</label>
-                <div class="search-row">
-                  <input id="origin-search" type="search" autocomplete="off" maxlength="200" placeholder="e.g. Bahnhofstrasse 1 Zürich" aria-describedby="origin-search-status">
-                  <button id="origin-search-button" type="button">Search</button>
-                </div>
-                <p id="origin-search-status" class="search-status" role="status" aria-live="polite"></p>
-                <ul id="origin-results" class="search-results" aria-label="Start search results" hidden></ul>
-                <div class="endpoint-selection">
-                  <p id="origin-selected" class="selected-point">No start selected.</p>
-                  <button id="origin-pick" type="button" aria-pressed="false">Choose start on map</button>
-                </div>
-                <details id="origin-coordinates" class="coordinate-details">
-                  <summary>Enter start coordinates</summary>
-                  <div class="coordinate-row">
-                    <label for="origin-lat">Latitude<input id="origin-lat" type="number" step="any" min="-90" max="90" inputmode="decimal" placeholder="47.3782"></label>
-                    <label for="origin-lon">Longitude<input id="origin-lon" type="number" step="any" min="-180" max="180" inputmode="decimal" placeholder="8.5402"></label>
-                  </div>
-                </details>
-              </fieldset>
-              <fieldset class="endpoint-fieldset">
-                <legend><span class="endpoint-badge destination-badge" aria-hidden="true">D</span> Destination</legend>
-                <label for="destination-search">Destination address</label>
-                <div class="search-row">
-                  <input id="destination-search" type="search" autocomplete="off" maxlength="200" placeholder="e.g. Bundesplatz 3 Bern" aria-describedby="destination-search-status">
-                  <button id="destination-search-button" type="button">Search</button>
-                </div>
-                <p id="destination-search-status" class="search-status" role="status" aria-live="polite"></p>
-                <ul id="destination-results" class="search-results" aria-label="Destination search results" hidden></ul>
-                <div class="endpoint-selection">
-                  <p id="destination-selected" class="selected-point">No destination selected.</p>
-                  <button id="destination-pick" type="button" aria-pressed="false">Choose destination on map</button>
-                </div>
-                <details id="destination-coordinates" class="coordinate-details">
-                  <summary>Enter destination coordinates</summary>
-                  <div class="coordinate-row">
-                    <label for="destination-lat">Latitude<input id="destination-lat" type="number" step="any" min="-90" max="90" inputmode="decimal" placeholder="46.9481"></label>
-                    <label for="destination-lon">Longitude<input id="destination-lon" type="number" step="any" min="-180" max="180" inputmode="decimal" placeholder="7.4391"></label>
-                  </div>
-                </details>
-              </fieldset>
+            <div class="endpoints">
+              {{ endpoint('origin', 'Start', 'Startadresse oder Ort', 'Start auf der Karte wählen', 'Suchergebnisse für den Start', '47.3782', '8.5402') }}
+              {{ endpoint('destination', 'Ziel', 'Zieladresse oder Ort', 'Ziel auf der Karte wählen', 'Suchergebnisse für das Ziel', '46.9481', '7.4391') }}
             </div>
             <div class="route-actions">
-              <button id="calculate-route" class="primary-button" type="submit">Calculate route</button>
-              <button id="swap-route" type="button">Swap start and destination</button>
-              <button id="clear-route" type="button">Clear route</button>
+              <button id="calculate-route" class="primary-button" type="submit" data-i18n="Route berechnen">Route berechnen</button>
+              <button id="clear-route" class="tool-button" type="button" title="Route zurücksetzen" data-i18n-title="Route zurücksetzen" aria-label="Route zurücksetzen" data-i18n-label="Route zurücksetzen">{{ icon('reset') }}</button>
             </div>
           </form>
-          <p id="route-status" class="route-status" role="status" aria-live="polite" aria-atomic="true">Choose a start and destination.</p>
+          <p id="route-status" class="route-status" role="status" aria-atomic="true"></p>
           <div id="route-result" class="route-result" hidden>
             <dl class="route-totals">
-              <div><dt>Estimated driving time</dt><dd id="route-duration"></dd></div>
-              <div><dt>Driving distance</dt><dd id="route-distance"></dd></div>
+              <div><dt>{{ copy('Fahrzeit') }}</dt><dd id="route-duration"></dd></div>
+              <div><dt>{{ copy('Strecke') }}</dt><dd id="route-distance"></dd></div>
+              <div><dt>{{ copy('Energiebedarf') }}</dt><dd id="route-energy"></dd></div>
             </dl>
-            <p id="route-snap-notice" class="muted"></p>
-            <p class="muted">Based on the stored road data and estimated speeds. Live traffic and charging stops are not included.</p>
+            <p id="route-snap-notice"></p>
+            <p>{{ copy('Schätzung ohne Verkehr und Ladestopps.') }}</p>
           </div>
+          <details class="data-details">
+            <summary>{{ icon('info') }}{{ copy('Routendaten und Abdeckung') }}</summary>
+            <p id="routing-coverage-status" role="status"></p>
+            <p>{{ copy('Adresssuche') }} © <a href="https://www.geo.admin.ch/en/general-terms-of-use-fsdi">swisstopo</a></p>
+          </details>
         </section>
 
-        <div class="workspace">
-          <section class="map-card" aria-labelledby="map-heading">
-            <div class="card-heading">
+        <section data-chart-src="{{ url_for('static', filename='vendor/chart/chart.umd.js') }}" id="panel-statistics" aria-labelledby="statistics-heading" hidden>
+          <div class="panel-head">
+            <h2 id="statistics-heading">{{ copy('Statistik') }}</h2>
+            <span class="section-symbol" aria-hidden="true">{{ icon('chart') }}</span>
+          </div>
+          <section id="station-detail" class="station-detail" hidden aria-labelledby="station-title">
+            <div class="detail-heading">
               <div>
-                <h2 id="map-heading">Route &amp; charging map</h2>
-                <p>Stations with no explicit car restriction</p>
+                <span class="field-label">{{ copy('Gewählte Ladestation') }}</span>
+                <h3 id="station-title"></h3>
               </div>
-              <span class="map-key"><span aria-hidden="true"></span>Charging station</span>
+              <button id="station-close" class="tool-button" type="button" aria-label="Station schliessen" data-i18n-label="Station schliessen" title="Station schliessen" data-i18n-title="Station schliessen">{{ icon('close') }}</button>
             </div>
-            <p id="map-selection-status" class="map-selection-status" role="status" aria-live="polite" hidden></p>
-            <div id="map" tabindex="0" aria-label="Interactive route and charging station map. Coordinates can also be entered in the route form."></div>
-            <p id="routing-coverage-status" class="coverage-status" role="status" aria-live="polite">Loading routing coverage…</p>
-            <p id="map-tile-status" class="tile-status" role="status" aria-live="polite" hidden></p>
-            <div class="map-status-bar">
-              <p id="load-status" class="load-status" role="status" aria-live="polite" aria-atomic="true">Loading the station snapshot…</p>
-              <button id="retry-button" type="button" hidden>Retry</button>
-            </div>
+            <div id="station-content"></div>
           </section>
+          <div class="scope-heading">
+            <span class="field-label">{{ copy('Auswertungsgebiet') }}</span>
+            <h3 id="stats-scope" aria-live="polite">{{ copy('Schweiz') }}</h3>
+          </div>
+          <button id="stats-connector" class="stats-filter-link" type="button"></button>
+          <p id="stats-status" class="analysis-status" role="status" aria-atomic="true"></p>
+          <dl id="stats-summary" class="stats-summary"></dl>
+          <section id="stats-route-coverage" class="route-coverage" aria-labelledby="route-coverage-label" hidden>
+            <div><h4 id="route-coverage-label" data-i18n="route_coverage">Strecke in Stationsnähe</h4><strong id="route-coverage-percent"></strong></div>
+            <progress id="route-coverage-bar" max="100" value="0" aria-labelledby="route-coverage-label"></progress>
+            <p id="route-coverage-gap"></p>
+            <details><summary data-i18n="coverage_calculation">Berechnung</summary><p id="route-coverage-note"></p></details>
+          </section>
+          <label for="stats-view" class="field-label">{{ copy('Diagramm') }}</label>
+          <select id="stats-view" class="field-select">
+            <option value="amenity_access" data-i18n="chart_access">Einrichtungen bei Ladestationen</option>
+            <option value="power_distribution" data-i18n="chart_power">Verteilung der Ladeleistung</option>
+            <option value="amenities" data-i18n="chart_area">Einrichtungen im Gebiet</option>
+            <option value="connectors" data-i18n="Steckertypen">Steckertypen</option>
+            <option value="distance" data-i18n="Distanz zur Ladestation">Distanz zur Ladestation</option>
+          </select>
+          <p id="chart-method" class="analysis-status"></p>
+          <div class="chart-frame"><canvas id="stats-chart" aria-label="Statistisches Diagramm" data-i18n-label="Statistisches Diagramm" role="img" aria-describedby="stats-breakdown"></canvas></div>
+          <div id="stats-breakdown" class="stats-breakdown"></div>
+        </section>
+      </aside>
 
-          <aside class="sidebar" aria-label="Snapshot overview">
-            <section class="summary-card" aria-labelledby="count-heading">
-              <p class="eyebrow">Imported data</p>
-              <h2 id="count-heading">Charging stations loaded</h2>
-              <p id="station-count" class="station-count">—</p>
-              <p id="station-count-note" class="muted">Loading the imported OSM snapshot.</p>
-              <p class="data-note">This is a stored snapshot. Live availability and current prices are not included.</p>
-            </section>
-
-            <section class="statistics-card" aria-labelledby="statistics-heading">
-              <div class="statistics-heading">
-                <h2 id="statistics-heading">Statistics</h2>
-                <span class="planned-label">Planned</span>
-              </div>
-              <p>Space for the next step: analysing charging infrastructure.</p>
-              <p class="muted">No statistics are calculated in this initial version.</p>
-            </section>
-          </aside>
+      <div class="map-tools">
+        <details id="layers-control" class="layers-control">
+          <summary>{{ icon('layers') }}<span data-i18n="layers_filters">Ebenen und Filter</span><span id="filter-indicator" hidden></span></summary>
+          <div class="layer-options">
+            <label for="connector-filter" class="field-label" data-i18n="connector_label">Steckertyp</label>
+            <select id="connector-filter" class="field-select">
+              <option value="all" data-i18n="family_all">Alle Steckertypen</option>
+              <option value="type2" data-i18n="family_type2">Typ 2 (AC)</option>
+              <option value="ccs" data-i18n="family_ccs">CCS (Combo)</option>
+              <option value="chademo">CHAdeMO</option>
+              <option value="type1" data-i18n="family_type1">Typ 1 (AC)</option>
+              <option value="tesla" data-i18n="family_tesla">Tesla (ältere Angabe) / NACS</option>
+              <option value="other" data-i18n="family_other">Weitere Steckertypen</option>
+              <option value="unknown" data-i18n="family_unknown">Steckertyp unbekannt</option>
+            </select>
+            <label for="heatmap-mode" class="field-label">{{ copy('Strassennetz') }}</label>
+            <select id="heatmap-mode" class="field-select">
+              <option value="none" data-i18n="Keine Einfärbung">Keine Einfärbung</option>
+              <option value="distance" data-i18n="Distanz zur Ladestation">Distanz zur Ladestation</option>
+              <option value="energy" data-i18n="Energiebedarf ab Start">Energiebedarf ab Start</option>
+            </select>
+            <label for="consumption" class="field-label">{{ copy('Fahrzeugverbrauch') }}</label>
+            <div class="unit-input"><input id="consumption" type="number" min="1" max="100" step="0.1" value="18" inputmode="decimal"><span>kWh/100 km</span></div>
+          </div>
+        </details>
+        <button id="canton-back" class="canton-back" type="button" hidden></button>
+        <div class="map-messages">
+          <p id="map-selection-status" class="map-selection-status" role="status" hidden></p>
+          <p id="map-tile-status" class="tile-status" role="status" hidden></p>
+          <p id="heatmap-status" class="heatmap-status" role="status"></p>
+          <button id="heatmap-retry" type="button" data-i18n="retry" hidden>Erneut versuchen</button>
+          <div id="heatmap-legend" class="heatmap-legend" hidden></div>
         </div>
-      </main>
-
-      <footer class="page-footer">
-        <p>Map and station data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</p>
-        <p>Address search © <a href="https://www.geo.admin.ch/en/general-terms-of-use-fsdi">swisstopo</a>.</p>
-        <p>Missing station details are shown as “Unknown”.</p>
-      </footer>
-    </div>
-    <noscript><p class="noscript-message">Enable JavaScript to load the charging map and station snapshot.</p></noscript>
+      </div>
+      <div class="map-info">
+        <details class="map-source">
+          <summary><span class="station-dot" aria-hidden="true"></span><span id="station-count">—</span> {{ copy('Ladestationen') }}</summary>
+          <div class="source-body">
+            <p id="station-count-note"></p>
+            <p>{{ copy('Der Import umfasst auch Nachbarländer. Er enthält Stationen ohne ausdrückliches Autoverbot. Verfügbarkeit und Preise werden nicht live erfasst.') }}</p>
+            <p>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></p>
+          </div>
+        </details>
+        <div class="map-status-bar">
+          <p id="load-status" class="load-status" role="status" aria-atomic="true"></p>
+          <button id="retry-button" type="button" hidden>{{ copy('Erneut versuchen') }}</button>
+        </div>
+      </div>
+    </main>
+    <noscript><p class="noscript-message">Bitte JavaScript aktivieren, um die Karte zu verwenden.</p></noscript>
   </body>
 </html>

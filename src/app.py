@@ -5,16 +5,16 @@ from pathlib import Path
 from flask import Flask, jsonify, render_template, request
 from pymongo.errors import PyMongoError
 
-from .database import get_collection
+from .connectors import CONNECTOR_FAMILIES, connector_families
+from .database import STATION_QUERY, get_collection
+from .download_osm import validate_bbox
+from .statistics import statistics_api
+from .heatmap import heatmap_api
+from .http_compression import compress_json
 from .routing import RoutingError, RoutingService
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-STATION_QUERY = {
-    "tags.amenity": "charging_station",
-    "tags.motorcar": {"$ne": "no"},
-    "tags.motor_vehicle": {"$ne": "no"},
-}
 
 
 def create_app(config=None):
@@ -40,6 +40,9 @@ def create_app(config=None):
         manifest_path=application.config["ROUTING_MANIFEST"],
     )
     application.extensions["routing"] = routing
+    application.register_blueprint(statistics_api)
+    application.register_blueprint(heatmap_api)
+    application.after_request(compress_json)
 
     @application.errorhandler(RoutingError)
     def routing_error(error):
@@ -61,6 +64,39 @@ def create_app(config=None):
     def geocode():
         return jsonify(routing.geocode(request.args.get("q", "")))
 
+    @application.get("/api/station-pins")
+    def station_pins():
+        """Compact records for the visible map; the detail endpoint serves the full tags."""
+        try:
+            south, west, north, east = validate_bbox(request.args.get("bbox", "").split(","))
+        except ValueError:
+            return jsonify(code="invalid_request", error="Der Kartenausschnitt ist ungültig."), 400
+        family = request.args.get("connector", "all")
+        if family != "all" and family not in CONNECTOR_FAMILIES:
+            return jsonify(code="invalid_request", error="Unbekannter Steckertyp."), 400
+        query = {**STATION_QUERY, "lat": {"$gte": south, "$lte": north},
+                 "lon": {"$gte": west, "$lte": east}}
+        name_keys = ("name", "name:de", "name:fr", "name:it", "operator")
+        # The shared family classifier needs the various original socket:* tags.
+        # Unfiltered requests only read the small projection needed by a pin.
+        fields = {"lat": 1, "lon": 1}
+        fields.update({f"tags.{key}": 1 for key in name_keys} if family == "all" else {"tags": 1})
+        try:
+            pins = []
+            for doc in get_collection().find(query, fields):
+                tags = doc.get("tags", {})
+                if family != "all" and family not in connector_families(tags):
+                    continue
+                pins.append({"id": str(doc["_id"]), "lat": doc["lat"], "lon": doc["lon"],
+                             "tags": {key: tags[key] for key in name_keys if key in tags}})
+        except PyMongoError:
+            application.logger.exception("Unable to read map pins from MongoDB")
+            return jsonify(code="station_error", error="Die Ladestationen sind zurzeit nicht verfügbar."), 503
+        response = jsonify(stations=pins)
+        response.cache_control.private = True
+        response.cache_control.max_age = 60
+        return response
+
     @application.get("/api/stations")
     def stations():
         try:
@@ -77,7 +113,7 @@ def create_app(config=None):
         except PyMongoError:
             application.logger.exception("Unable to read charging stations from MongoDB")
             return jsonify(
-                error="Charging stations are unavailable. Check that MongoDB is running."
+                code="station_error", error="Die Ladestationen sind zurzeit nicht verfügbar."
             ), 503
         return jsonify(stations=result)
 

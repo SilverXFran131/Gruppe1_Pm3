@@ -107,3 +107,36 @@ def test_database_error_during_cursor_iteration_returns_json_503(
 
     assert response.status_code == 503
     assert "error" in response.get_json()
+
+
+def test_pin_api_limits_extent_and_projects_only_marker_labels(client, collection):
+    collection.find.return_value = [
+        {"_id": "11", "lat": 47.1, "lon": 8.5, "tags": {"name:it": "Stazione", "capacity": "2"}},
+        {"_id": "12", "lat": 47.1, "lon": 8.5},
+    ]
+    response = client.get("/api/station-pins?bbox=47,8,47.5,9")
+    assert response.status_code == 200
+    assert response.get_json()["stations"] == [
+        {"id": "11", "lat": 47.1, "lon": 8.5, "tags": {"name:it": "Stazione"}},
+        {"id": "12", "lat": 47.1, "lon": 8.5, "tags": {}},
+    ]
+    query, projection = collection.find.call_args.args
+    assert query == {**app_module.STATION_QUERY, "lat": {"$gte": 47, "$lte": 47.5}, "lon": {"$gte": 8, "$lte": 9}}
+    assert set(projection) == {"lat", "lon", "tags.name", "tags.name:de", "tags.name:fr", "tags.name:it", "tags.operator"}
+
+
+def test_filtered_pin_api_classifies_the_original_tags(client, collection):
+    collection.find.return_value = [
+        {"_id": "1", "lat": 47.1, "lon": 8, "tags": {"socket:type2_combo:output": "150 kW", "operator": "EV"}},
+        {"_id": "2", "lat": 47.1, "lon": 8, "tags": {"socket:type2": "2"}},
+    ]
+    response = client.get("/api/station-pins?bbox=47,7,48,9&connector=ccs")
+    assert response.get_json()["stations"] == [{"id": "1", "lat": 47.1, "lon": 8, "tags": {"operator": "EV"}}]
+    assert collection.find.call_args.args[1] == {"tags": 1, "lat": 1, "lon": 1}
+
+
+@pytest.mark.parametrize("query", ["", "bbox=47,8,NaN,10", "bbox=46,8,47", "bbox=4,50,3,57",
+                                   "bbox=46,8,47.5,9&connector=invalid"])
+def test_invalid_pin_request_does_not_query_mongo(client, collection, query):
+    assert client.get("/api/station-pins?" + query).status_code == 400
+    collection.find.assert_not_called()
