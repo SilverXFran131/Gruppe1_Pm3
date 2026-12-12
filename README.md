@@ -16,10 +16,17 @@ Gruppe1_Pm3/
 ├── Dockerfile.routing           # Build the image containing OSRM and Osmium
 ├── .dockerignore                # Keep local data out of Docker image builds
 ├── .gitignore                   # Keep generated files and local settings out of Git
+├── .gitattributes                # Repository file-handling rules
+├── docs/
+│   ├── Pm_3 Projekt.txt # Original project notes
+│   ├── T1_LNW2_Felix_Minder_Egli_König.docx # Project documentation
+│   ├── T1_LNW2_Felix_Minder_Egli_König.pdf # PDF preview
+│   └── T1_LNW2_Felix_Minder_Egli_König_Änderungen.docx # Tracked changes
 ├── src/
 │   ├── __init__.py              # Mark src as a Python package
 │   ├── app.py                   # Serve the page and expose the HTTP API
 │   ├── database.py              # Create and reuse the MongoDB connection
+│   ├── boundaries/swiss-cantons.geojson # Bundled canton boundaries
 │   ├── routing.py               # Validate routes, call OSRM, and search addresses
 │   ├── statistics.py            # Canton boundaries, geographic counts, charger profiles
 │   ├── connectors.py            # Charger hardware tags and connector families
@@ -41,9 +48,13 @@ Gruppe1_Pm3/
 │   ├── streets.js               # Street overlays, legend and map inspection
 │   ├── i18n.js                  # Language, number formatting and theme preferences
 │   ├── ui-copy.js               # Translations for the HTML controls
-│   └── style.css                # Page layout and appearance
+│   ├── style.css                # Page layout and appearance
+│   └── vendor/                  # Bundled Chart.js and Leaflet, assets and licences
 ├── tests/
 │   ├── test_api.py              # Page and station API checks
+│   ├── test_statistics.py       # Geographic statistics and charger profiles
+│   ├── test_heatmap.py          # Street graph, overlays and detail levels
+│   ├── test_http_compression.py # Response compression and cache validation
 │   ├── test_routing.py          # Route validation and address-search checks
 │   ├── test_download_osm.py     # Data selection, preparation, and cache checks
 │   ├── test_import.py           # Snapshot validation and database-import checks
