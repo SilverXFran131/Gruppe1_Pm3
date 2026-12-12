@@ -1,6 +1,6 @@
-# CHarge up
+# CHARGE UP
 
-CHarge up, subtitled **Ladeatlas**, is a full-screen map of Swiss EV charging infrastructure. The route
+CHARGE UP, subtitled **Ladeatlas**, is a full-screen map of Swiss EV charging infrastructure. The route
 planner finds estimated fastest driving routes. The analysis panel compares
 chargers, connector types and amenities across Switzerland, a canton or a route
 corridor. The interface defaults to German and also supports French and Italian.
