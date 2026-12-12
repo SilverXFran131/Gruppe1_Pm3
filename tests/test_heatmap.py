@@ -76,7 +76,7 @@ def test_distance_towards_charger_and_mid_edge_snap(client):
     data = overlay(client)
     features = data["features"]
     assert data["unit"] == "km"
-    assert data["thresholds"] == [0.5, 1, 2, 5]
+    assert data["thresholds"] == [1, 3, 5, 7]
     assert [f["properties"]["value"] for f in features] == [
         pytest.approx(0.1896, abs=.001), pytest.approx(0.0379, abs=.001), None, None,
     ]
@@ -299,3 +299,52 @@ def test_connector_classifier_change_invalidates_only_family_fields(index, tmp_p
     prepare_heatmap(build, build / "amenities.json")
     assert valid_index(directory)
     assert signature.read_text() != "outdated"
+
+
+def test_preparation_releases_files_before_publication(index, tmp_path, monkeypatch):
+    """Keep Python references alive to catch cleanup that relies on garbage collection."""
+    import numpy as np
+    import src.street_graph as street_graph
+
+    build = tmp_path / "publish"
+    build.mkdir()
+    original = index.parent / "build"
+    shutil.copy(original / "roads.osm", build)
+    shutil.copy(original / "amenities.json", build)
+    mapped_arrays = []
+    open_memmap = np.lib.format.open_memmap
+    publish = street_graph.publish_directory
+
+    def record_memmap(*args, **kwargs):
+        mapped = open_memmap(*args, **kwargs)
+        mapped_arrays.append(mapped)
+        return mapped
+
+    def check_publication(staging, target):
+        assert all(mapped._mmap.closed for mapped in mapped_arrays
+                   if Path(mapped.filename).is_relative_to(staging))
+        publish(staging, target)
+
+    monkeypatch.setattr(np.lib.format, "open_memmap", record_memmap)
+    monkeypatch.setattr(street_graph, "publish_directory", check_publication)
+    directory = prepare_heatmap(build, build / "amenities.json", source=build / "roads.osm")
+    assert valid_index(directory)
+    assert mapped_arrays and all(mapped._mmap.closed for mapped in mapped_arrays)
+    assert list(build.glob("street-analysis-*")) == [directory]
+    assert not (directory / "locations.tmp").exists()
+
+
+def test_failed_preparation_preserves_error_and_removes_working_files(tmp_path):
+    import subprocess
+
+    build = tmp_path / "missing-node"
+    build.mkdir()
+    source = build / "roads.osm"
+    source.write_text('''<osm version="0.6">
+      <node id="1" lat="47" lon="8"/>
+      <way id="10"><nd ref="1"/><nd ref="999"/>
+        <tag k="highway" v="residential"/></way></osm>''')
+    with pytest.raises(subprocess.CalledProcessError):
+        prepare_heatmap(build, build / "amenities.json", source=source)
+    assert not list(build.glob("street-analysis-*"))
+    assert not (build / INDEX_NAME).exists()

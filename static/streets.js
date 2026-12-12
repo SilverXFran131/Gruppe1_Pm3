@@ -126,6 +126,17 @@
       const method = t(data.aggregation === "length_weighted_mean" ? "road_mean" : "street_note");
       status.textContent = level + " · " + method + (isEnergy ? " " + t("scale_local") : "");
       legend.append(element("strong", t(isEnergy ? "energy_layer" : "distance_layer") + selected + " · " + data.unit));
+      if (isEnergy) {
+        const origin = getOrigin();
+        const place = origin.label || n(origin.lat, 5) + ", " + n(origin.lon, 5);
+        legend.append(element("p", t("energy_from", {place})));
+        const explanation = element("details");
+        explanation.append(
+          element("summary", t("coverage_calculation")),
+          element("p", t("energy_formula", {consumption: n(data.consumption, 1)}))
+        );
+        legend.append(explanation);
+      }
       const list = element("div", undefined, "legend-bands");
       const cuts = data.thresholds;
       const entries = cuts.map((cut, i) => [i ? n(cuts[i-1],4) + "–" + n(cut,4) : "< " + n(cut,4), bandColor(i,cuts)]);
@@ -181,7 +192,11 @@
     function update() {
       const isEnergy = mode.value === "energy";
       const origin = isEnergy ? getOrigin() : null;
-      const issue = isEnergy && !origin ? "origin_required" : isEnergy && (!input.value || !input.validity.valid) ? "invalid_consumption" : "";
+      let issue = "";
+      if (isEnergy) {
+        if (!input.value || !input.validity.valid) issue = "invalid_consumption";
+        if (!origin) issue = "origin_required";
+      }
       if (mode.value === "none" || issue) {
         stop(); clear(); message(status, issue); return;
       }

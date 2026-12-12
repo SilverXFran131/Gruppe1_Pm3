@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="description" data-i18n-content="Ladestationen in der Schweiz finden, Fahrten planen und die Ladeinfrastruktur untersuchen." content="Ladestationen in der Schweiz finden, Fahrten planen und die Ladeinfrastruktur untersuchen.">
     <meta name="theme-color" content="#f7f7f1">
-    <title data-i18n="Ladeatlas · Schweiz">Ladeatlas · Schweiz</title>
+    <title>CHARGE UP · Ladeatlas</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script defer src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
@@ -53,9 +53,8 @@
     <a class="skip-link" href="#origin-search">{{ copy('Zur Adresseingabe') }}</a>
     <header class="masthead">
       <div class="wordmark">
-        <span class="brand-symbol" aria-hidden="true"><b></b><b></b><b></b></span>
-        <h1>Ladeatlas</h1>
-        <span class="brand-country">{{ copy('Schweiz') }}</span>
+        <span class="brand-symbol" aria-hidden="true"><i class="plug-body"></i><i class="plug-cord"></i></span>
+        <div class="brand-name"><h1><span class="brand-ch">CH</span>ARGE UP</h1><span>Ladeatlas</span></div>
       </div>
       <nav class="view-switch" aria-label="Ansicht" data-i18n-label="Ansicht">
         <button type="button" id="tab-map" data-panel="map" aria-pressed="false">{{ icon('map') }}{{ copy('Karte') }}</button>
@@ -130,6 +129,8 @@
             </div>
             <div id="station-content"></div>
           </section>
+          <label for="stats-area" class="field-label" data-i18n="stats_area_label">Gebiet wählen</label>
+          <select id="stats-area" class="field-select"></select>
           <div class="scope-heading">
             <span class="field-label">{{ copy('Auswertungsgebiet') }}</span>
             <h3 id="stats-scope" aria-live="polite">{{ copy('Schweiz') }}</h3>
@@ -154,6 +155,24 @@
           <p id="chart-method" class="analysis-status"></p>
           <div class="chart-frame"><canvas id="stats-chart" aria-label="Statistisches Diagramm" data-i18n-label="Statistisches Diagramm" role="img" aria-describedby="stats-breakdown"></canvas></div>
           <div id="stats-breakdown" class="stats-breakdown"></div>
+          <details id="canton-comparison" class="canton-comparison">
+            <summary data-i18n="compare_cantons">Kantone vergleichen</summary>
+            <fieldset class="comparison-picker">
+              <legend data-i18n="compare_choose">Zwei bis vier Kantone wählen</legend>
+              <div id="comparison-cantons"></div>
+            </fieldset>
+            <label for="comparison-metric" class="field-label" data-i18n="Diagramm">Diagramm</label>
+            <select id="comparison-metric" class="field-select">
+              <option value="stations" data-i18n="station_count">Ladestationen</option>
+              <option value="amenity_access" data-i18n="chart_access">Einrichtungen bei Ladestationen</option>
+              <option value="power_distribution" data-i18n="chart_power">Verteilung der Ladeleistung</option>
+              <option value="connectors" data-i18n="Steckertypen">Steckertypen</option>
+            </select>
+            <p id="comparison-status" class="analysis-status" role="status"></p>
+            <p id="comparison-method" class="analysis-status"></p>
+            <div class="chart-frame" hidden><canvas id="comparison-chart" role="img" aria-label="Kantonsvergleich" data-i18n-label="compare_cantons" aria-describedby="comparison-values"></canvas></div>
+            <div id="comparison-values" class="stats-breakdown"></div>
+          </details>
         </section>
       </aside>
 
@@ -176,12 +195,13 @@
             <select id="heatmap-mode" class="field-select">
               <option value="none" data-i18n="Keine Einfärbung">Keine Einfärbung</option>
               <option value="distance" data-i18n="Distanz zur Ladestation">Distanz zur Ladestation</option>
-              <option value="energy" data-i18n="Energiebedarf ab Start">Energiebedarf ab Start</option>
+              <option value="energy" data-i18n="energy_option">Energie ab Startpunkt A</option>
             </select>
             <label for="consumption" class="field-label">{{ copy('Fahrzeugverbrauch') }}</label>
             <div class="unit-input"><input id="consumption" type="number" min="1" max="100" step="0.1" value="18" inputmode="decimal"><span>kWh/100 km</span></div>
           </div>
         </details>
+        <button id="canton-clear" class="canton-clear" type="button" hidden></button>
         <button id="canton-back" class="canton-back" type="button" hidden></button>
         <div class="map-messages">
           <p id="map-selection-status" class="map-selection-status" role="status" hidden></p>

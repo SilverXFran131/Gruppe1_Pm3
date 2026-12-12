@@ -1,8 +1,11 @@
 """Build a compact, offline street graph from the same road extract as OSRM."""
 
 from array import array
+from contextlib import closing
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 
 import numpy as np
 import osmium
@@ -49,26 +52,28 @@ def _read_ways(source, directory):
 
     refs, xy, starts, directions, ranks = array("q"), array("i"), array("I"), array("B"), array("B")
     location_index = directory / "locations.tmp"
-    reader = osmium.FileProcessor(str(source)).with_locations(f"sparse_file_array,{location_index}")
-    reader.with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
-    reader.with_filter(osmium.filter.KeyFilter("highway"))
-    for way in reader:
-        direction = _direction(way.tags)
-        if not direction or len(way.nodes) < 2:
-            continue
-        start = len(refs)
-        for node in way.nodes:
-            if not node.location.valid():
-                raise ValueError(f"Strassenknoten {node.ref} fehlt im vorbereiteten OSM-Auszug.")
-            refs.append(node.ref)
-            xy.extend((node.location.x, node.location.y))
-        starts.append(start)
-        directions.append(direction)
-        ranks.append(road_rank(way.tags.get("highway")))
-        if len(starts) % 500_000 == 0:
-            print(f"[OSMnx] {len(starts):,} befahrbare OSM-Wege eingelesen.", flush=True)
-    del reader
-    location_index.unlink(missing_ok=True)
+    processor = osmium.FileProcessor(str(source)).with_locations(f"sparse_file_array,{location_index}")
+    processor.with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
+    processor.with_filter(osmium.filter.KeyFilter("highway"))
+    try:
+        with closing(iter(processor)) as reader:
+            for way in reader:
+                direction = _direction(way.tags)
+                if not direction or len(way.nodes) < 2:
+                    continue
+                start = len(refs)
+                for node in way.nodes:
+                    if not node.location.valid():
+                        raise ValueError(f"Strassenknoten {node.ref} fehlt im vorbereiteten OSM-Auszug.")
+                    refs.append(node.ref)
+                    xy.extend((node.location.x, node.location.y))
+                starts.append(start)
+                directions.append(direction)
+                ranks.append(road_rank(way.tags.get("highway")))
+                if len(starts) % 500_000 == 0:
+                    print(f"[OSMnx] {len(starts):,} befahrbare OSM-Wege eingelesen.", flush=True)
+    finally:
+        processor.with_locations(None)
     return (np.frombuffer(refs, dtype=np.int64), np.frombuffer(xy, dtype=np.int32).reshape(-1, 2),
             np.frombuffer(starts, dtype=np.uint32), np.frombuffer(directions, dtype=np.uint8),
             np.frombuffer(ranks, dtype=np.uint8))
@@ -165,10 +170,22 @@ def _cell_key(x, y):
 class StreetGraph:
     def __init__(self, directory):
         directory = Path(directory)
+        try:
+            for name in GRAPH_ARRAYS:
+                setattr(self, name, np.load(directory / f"{name}.npy", mmap_mode="r"))
+            n = len(self.indptr) - 1
+            self.network = csr_matrix((self.data, self.indices, self.indptr), shape=(n, n), copy=False)
+        except Exception:
+            self.close()
+            raise
+
+    def close(self):
+        """Release mapped files before publishing or cleaning a preparation directory."""
+        self.network = None
         for name in GRAPH_ARRAYS:
-            setattr(self, name, np.load(directory / f"{name}.npy", mmap_mode="r"))
-        n = len(self.indptr) - 1
-        self.network = csr_matrix((self.data, self.indices, self.indptr), shape=(n, n), copy=False)
+            mapped = getattr(self, name, None)
+            if mapped is not None:
+                mapped._mmap.close()
 
     def visible(self, bbox):
         south, west, north, east = bbox
@@ -279,10 +296,19 @@ def publish_directory(staging, target):
         raise
 
 
+def array_shape(path):
+    """Validate the file extent without retaining a mapping or reading its data."""
+    mapped = np.load(path, mmap_mode="r")
+    try:
+        return mapped.shape
+    finally:
+        mapped._mmap.close()
+
+
 def valid_network(directory):
     """Check each NPY header, its on-disk extent, and shared dimensions without loading data."""
     try:
-        shapes = {name: np.load(directory / f"{name}.npy", mmap_mode="r").shape
+        shapes = {name: array_shape(directory / f"{name}.npy")
                   for name in (*GRAPH_ARRAYS, "chargers")}
         edges = shapes["length"]
         return (len(edges) == 1 and edges[0] > 0 and shapes["bounds"] == (edges[0], 4)
@@ -299,7 +325,7 @@ def valid_index(directory):
 
     if not valid_network(directory):
         return False
-    edges = len(np.load(directory / "start.npy", mmap_mode="r"))
+    edges = array_shape(directory / "start.npy")[0]
     return valid_families(directory / FAMILY_INDEX, edges) and valid_display(directory / DISPLAY_INDEX)
 
 
@@ -314,18 +340,34 @@ def prepare_heatmap(build_dir, amenities, *, source=None):
     if valid_index(target):
         return target
     if valid_network(target):
-        graph = StreetGraph(target)
-        prepare_display(target, graph, source)
-        prepare_families(target, graph, amenities)
+        with closing(StreetGraph(target)) as graph:
+            prepare_display(target, graph, source)
+            prepare_families(target, graph, amenities)
         return target
     with tempfile.TemporaryDirectory(prefix="street-analysis-", dir=build_dir) as temporary:
         directory = Path(temporary) / "index"
         directory.mkdir()
         print("[OSMnx] Strassennetz wird für die Analyse vorbereitet …", flush=True)
-        way_starts, way_ranks = _write_network(source, directory)
-        graph = StreetGraph(directory)
-        prepare_display(directory, graph, source, ways=(way_starts, way_ranks))
-        prepare_families(directory, graph, amenities, build_all=True)
-        del graph
+        # Libosmium retains the location index's file descriptor, which its Python
+        # API cannot close. A worker keeps disk-backed preparation memory-efficient
+        # and lets the OS release every handle before Windows publishes the files.
+        subprocess.run(
+            [sys.executable, "-m", "src.street_graph", str(Path(source).resolve()), str(directory.resolve())],
+            cwd=Path(__file__).resolve().parents[1], check=True,
+        )
+        way_starts = np.load(directory / "way_starts.npy")
+        way_ranks = np.load(directory / "way_ranks.npy")
+        for filename in ("locations.tmp", "way_starts.npy", "way_ranks.npy"):
+            (directory / filename).unlink(missing_ok=True)
+        with closing(StreetGraph(directory)) as graph:
+            prepare_display(directory, graph, source, ways=(way_starts, way_ranks))
+            prepare_families(directory, graph, amenities, build_all=True)
         publish_directory(directory, target)
     return target
+
+
+if __name__ == "__main__":
+    source, directory = map(Path, sys.argv[1:])
+    way_starts, way_ranks = _write_network(source, directory)
+    np.save(directory / "way_starts.npy", way_starts)
+    np.save(directory / "way_ranks.npy", way_ranks)

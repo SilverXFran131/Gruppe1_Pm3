@@ -9,10 +9,9 @@
   const searches = {origin: new RequestSlot(), destination: new RequestSlot()};
   const routeRequest = new RequestSlot();
   let pick = null, route = null, routeTimer;
-  let stationMap, selected = null, map, routeLayer, endpointLayer, selectionLayer;
+  let stationMap, map, routeLayer, endpointLayer, selectionLayer;
   let streets = () => {}, updateCanton = () => {}, zoomControl;
-  const analysis = Atlas.createAnalysis({chooseEndpoint, showPanel, showCanton: code => updateCanton(code), clearSelected() {
-    selected = null;
+  const analysis = Atlas.createAnalysis({chooseEndpoint, showPanel, planFromStation, showCanton: code => updateCanton(code), clearSelected() {
     selectionLayer?.clearLayers();
   }});
   function showPanel(panel) {
@@ -42,6 +41,7 @@
     map.fitBounds(bounds, {paddingTopLeft: [left, top + 20], paddingBottomRight: [20, bottom], maxZoom, animate: false});
   }
   function setPick(kind) {
+    if (kind) stationMap?.resetFocus();
     pick = kind;
     for (const key of kinds) el(key + "-pick").setAttribute("aria-pressed", String(key === kind));
     el("map").classList.toggle("selecting-point", Boolean(kind));
@@ -145,8 +145,9 @@
   function updateTotals() {
     if (!route) return;
     const minutes = Math.round(route.duration_s / 60);
-    const duration = route.duration_s > 0 && minutes === 0 ? "< 1 min" : minutes < 60 ? n(minutes) + " min"
-      : n(Math.floor(minutes / 60)) + " h " + n(minutes % 60) + " min";
+    let duration = n(minutes) + " min";
+    if (route.duration_s > 0 && minutes === 0) duration = "< 1 min";
+    if (minutes >= 60) duration = n(Math.floor(minutes / 60)) + " h " + n(minutes % 60) + " min";
     el("route-duration").textContent = duration;
     el("route-distance").textContent = distance(route.distance_m);
     const input = el("consumption");
@@ -241,13 +242,19 @@
     selectionChanged();
   };
 
+  function planFromStation(station) {
+    writeEndpoint("destination", null);
+    chooseEndpoint("origin", station, stationName(station), false);
+    showPanel("map");
+    setPick("destination");
+    el("map").focus({preventScroll:true});
+  }
   function selectMarker(station) {
     if (pick) {
       chooseEndpoint(pick, station, stationName(station), false);
       showPanel("route");
       return;
     }
-    selected = station;
     selectionLayer.clearLayers();
     L.circleMarker([station.lat,station.lon], {radius:14, color:"#d77546", fill:false, weight:3, interactive:false}).addTo(selectionLayer);
     analysis.selectStation(station);
@@ -285,7 +292,9 @@
       message(el("map-tile-status"), "tile_error");
       el("map-tile-status").hidden = false;
     }).on("load", () => { if (!tileFailures) el("map-tile-status").hidden = true; }).addTo(map);
-    stationMap = Atlas.createStationMap(map, fit, selectMarker, swissOverview);
+    stationMap = Atlas.createStationMap(map, fit, selectMarker, swissOverview, code => {
+      analysis.selectCanton(code);
+    });
     updateCanton = Atlas.createCantons(map, data => stationMap.setFeatures(data));
     el("layers-control").addEventListener("toggle", () => stationMap.refreshOverview());
     streets = Atlas.createStreetLayers(map, () => endpoints.origin, updateTotals);

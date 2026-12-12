@@ -92,7 +92,239 @@
     return station.tags["name:" + Atlas.lang] || station.tags.name || station.tags.operator || t("station") + " · " + station.id;
   }
 
-  function createAnalysis({chooseEndpoint, showPanel, showCanton, clearSelected}) {
+  function familyName(key) {
+    return key === "chademo" ? "CHAdeMO" : t("family_" + key);
+  }
+  function chartColors() {
+    return document.documentElement.dataset.theme === "dark"
+      ? ["#75c7ad", "#efaf87", "#8aaeda", "#d9ca78", "#b79ac7"]
+      : ["#28765d", "#b4663f", "#52799e", "#a28a30", "#897192"];
+  }
+  function chartText() {
+    return document.documentElement.dataset.theme === "dark" ? "#ededdf" : "#233b32";
+  }
+  function pieRows(rows) {
+    const nonzero = rows.filter(row => row.value > 0);
+    if (nonzero.length <= 5) return nonzero;
+    const top = nonzero.slice(0, 4);
+    const total = nonzero.reduce((sum, row) => sum + row.value, 0);
+    const remaining = nonzero.slice(4).reduce((sum, row) => sum + row.value, 0);
+    top.push({
+      label: t("chart_remainder"),
+      value: remaining,
+      text: t("coverage_ratio", {
+        with: n(remaining),
+        all: n(total),
+        pct: n((100 * remaining) / total, 1)
+      })
+    });
+    return top;
+  }
+
+  function createComparison(loadCanton, getConnector) {
+    const section = byId("canton-comparison");
+    const picker = byId("comparison-cantons");
+    const metric = byId("comparison-metric");
+    const canvas = byId("comparison-chart");
+    const status = byId("comparison-status");
+    const values = byId("comparison-values");
+    let selected = [];
+    let results = [];
+    let chart;
+    let revision = 0;
+    let loadedKey = "";
+    let loading = false;
+    let failed = false;
+
+    function translate() {
+      picker.replaceChildren();
+      const ordered = Object.keys(cantons).sort((a, b) => cantonName(a).localeCompare(cantonName(b), Atlas.lang));
+      for (const code of ordered) {
+        const label = element("label");
+        const checkbox = element("input");
+        checkbox.type = "checkbox";
+        checkbox.value = code;
+        checkbox.checked = selected.includes(code);
+        checkbox.disabled = selected.length === 4 && !checkbox.checked;
+        checkbox.onchange = () => {
+          selected = [...picker.querySelectorAll("input:checked")].map(input => input.value);
+          for (const input of picker.querySelectorAll("input")) {
+            input.disabled = selected.length === 4 && !input.checked;
+          }
+          load();
+        };
+        label.append(checkbox, element("span", cantonName(code)));
+        picker.append(label);
+      }
+      render();
+    }
+    function chartRows(data) {
+      if (metric.value === "stations") {
+        return [{label: t("station_count"), value: data.stations, count: data.stations}];
+      }
+      let entries;
+      let denominator = data.stations;
+      if (metric.value === "amenity_access") {
+        entries = Object.entries(data.amenity_access.stations_with).map(([key, count]) => [t(key), count]);
+      } else if (metric.value === "power_distribution") {
+        denominator = data.power_known;
+        entries = data.power_distribution.counts.map((count, index) => [
+          ["< 22 kW", "22–<50 kW", "50–<150 kW", "≥ 150 kW"][index],
+          count
+        ]);
+      } else {
+        entries = Object.entries(data.connector_families).map(([key, count]) => [familyName(key), count]);
+      }
+      return entries.map(([label, count]) => ({
+        label,
+        count,
+        denominator,
+        value: denominator ? (100 * count) / denominator : null
+      }));
+    }
+    function reading(row) {
+      if (metric.value === "stations") return n(row.count);
+      if (!row.denominator) return "—";
+      return t("coverage_ratio", {
+        with: n(row.count),
+        all: n(row.denominator),
+        pct: n(row.value, 1)
+      });
+    }
+    function render() {
+      if (!section.open || byId("panel-statistics").hidden) return;
+      chart?.destroy();
+      chart = null;
+      values.replaceChildren();
+      canvas.parentElement.hidden = true;
+      byId("comparison-method").textContent = "";
+      metric.disabled = results.length < 2;
+      if (failed) {
+        status.textContent = t("stats_error");
+        status.append(
+          " ",
+          retryButton(() => load(true))
+        );
+        return;
+      }
+      if (loading || selected.length < 2) {
+        status.textContent = t(loading ? "stats_loading" : "compare_choose");
+        return;
+      }
+      status.textContent = "";
+      if (results.length < 2) return;
+      const methods = {
+        stations: "compare_station_method",
+        amenity_access: "compare_access_method",
+        power_distribution: "compare_power_method",
+        connectors: "compare_connector_method"
+      };
+      byId("comparison-method").textContent = t(methods[metric.value]);
+      const groups = results.map(chartRows);
+      const details = element("details");
+      details.open = !window.Chart;
+      details.append(element("summary", t("chart_values")));
+      results.forEach((data, index) => {
+        details.append(element("h4", cantonName(data.canton)));
+        const list = element("dl");
+        addMetric(list, t("station_count"), n(data.stations));
+        if (metric.value === "power_distribution") {
+          addMetric(list, t("reported_at", {n: n(data.power_known)}), n(data.power_known) + " / " + n(data.stations));
+        }
+        if (metric.value !== "stations") {
+          for (const row of groups[index]) addMetric(list, row.label, reading(row));
+        }
+        details.append(list);
+      });
+      values.append(details);
+      if (!window.Chart) return;
+      const colors = chartColors();
+      const isPercentage = metric.value !== "stations";
+      const vertical = metric.value === "power_distribution";
+      canvas.parentElement.hidden = false;
+      canvas.parentElement.style.height = vertical ? "280px" : 74 + groups[0].length * (results.length * 12 + 16) + "px";
+      chart = new Chart(canvas, {
+        type: "bar",
+        data: {
+          labels: groups[0].map(row => row.label),
+          datasets: results.map((data, index) => ({
+            label: data.canton,
+            data: groups[index].map(row => row.value),
+            backgroundColor: colors[index],
+            barThickness: 10,
+            borderRadius: 2
+          }))
+        },
+        options: {
+          indexAxis: vertical ? "x" : "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          color: chartText(),
+          plugins: {
+            legend: {position: "bottom", labels: {boxWidth: 10}},
+            tooltip: {
+              callbacks: {
+                label: context =>
+                  cantonName(results[context.datasetIndex].canton) +
+                  " · " +
+                  reading(groups[context.datasetIndex][context.dataIndex])
+              }
+            }
+          },
+          scales: {
+            [vertical ? "y" : "x"]: {
+              beginAtZero: true,
+              max: isPercentage ? 100 : undefined,
+              ticks: {
+                precision: 0,
+                maxTicksLimit: 5,
+                color: chartText(),
+                callback: value => n(value) + (isPercentage ? " %" : "")
+              },
+              grid: {color: getComputedStyle(section).getPropertyValue("--soft-line")}
+            },
+            [vertical ? "x" : "y"]: {ticks: {autoSkip: false, color: chartText()}, grid: {display: false}}
+          }
+        }
+      });
+    }
+    async function load(force = false) {
+      if (!section.open || byId("panel-statistics").hidden) return;
+      const family = getConnector();
+      const key = selected.join(",") + "/" + family;
+      if (!force && key === loadedKey) {
+        render();
+        return;
+      }
+      loadedKey = key;
+      const current = ++revision;
+      results = [];
+      failed = false;
+      loading = selected.length >= 2;
+      render();
+      if (!loading) return;
+      try {
+        const data = await Promise.all(selected.map(code => loadCanton(code, family)));
+        if (current !== revision) return;
+        results = data;
+      } catch {
+        if (current !== revision) return;
+        failed = true;
+      } finally {
+        if (current === revision) {
+          loading = false;
+          render();
+        }
+      }
+    }
+    section.addEventListener("toggle", () => load());
+    metric.onchange = render;
+    translate();
+    return {load, render, translate};
+  }
+
+  function createAnalysis({chooseEndpoint, showPanel, planFromStation, showCanton, clearSelected}) {
     const statsRequest = new RequestSlot();
     const detailRequest = new RequestSlot();
     const view = byId("stats-view");
@@ -100,6 +332,40 @@
     const panel = byId("panel-statistics");
     const status = byId("stats-status");
     const countries = new Map();
+    const cantonRequests = new Map();
+    const area = byId("stats-area");
+    let automaticSelection = {};
+    function loadCanton(code, family) {
+      const key = code + "/" + family;
+      if (!cantonRequests.has(key)) {
+        const request = new RequestSlot().load("/api/statistics", {canton: code, connector: family}).catch(error => {
+          cantonRequests.delete(key);
+          throw error;
+        });
+        cantonRequests.set(key, request);
+      }
+      return cantonRequests.get(key);
+    }
+    function renderAreaOptions() {
+      const selectedArea = area.value || "auto";
+      area.replaceChildren(new Option(t("stats_auto"), "auto"), new Option(t("switzerland"), "CH"));
+      const ordered = Object.keys(cantons).sort((a, b) => cantonName(a).localeCompare(cantonName(b), Atlas.lang));
+      for (const code of ordered) {
+        area.add(new Option(cantonName(code) + " · " + code, code));
+      }
+      area.value = selectedArea;
+    }
+    function chosenScope() {
+      if (area.value === "auto") return automaticSelection;
+      if (area.value === "CH") return {};
+      return {canton: area.value};
+    }
+    function selectCanton(code) {
+      area.value = code || "auto";
+      applyScope(chosenScope());
+    }
+    renderAreaOptions();
+    area.onchange = () => applyScope(chosenScope());
     let connectorFilter = "all", selection = {}, stats = null, statsError = "", chart, selected, detail, detailError;
     let lastScope = "", scopeRevision = 0, pendingRevision, chartScript, rendered;
     function national(family) {
@@ -119,7 +385,10 @@
       if (window.Chart || chartScript) return;
       chartScript = document.createElement("script");
       chartScript.src = panel.dataset.chartSrc;
-      chartScript.onload = () => renderChart();
+      chartScript.onload = () => {
+        renderChart();
+        comparison.render();
+      };
       chartScript.onerror = () => { chartScript.remove(); chartScript = null; };
       document.head.append(chartScript);
     }
@@ -153,9 +422,15 @@
         return counts.map((value,i) => ({label:(i === 0 ? "< " + cuts[0] : i === cuts.length ? "≥ " + cuts.at(-1) : cuts[i-1] + "–<" + cuts[i]) + " kW",
           value, text:coverage(value,stats.power_known)}));
       }
+      if (kind === "connectors") {
+        const total = Object.values(stats.connector_families).reduce((sum, count) => sum + count, 0);
+        return Object.entries(stats.connector_families)
+          .map(([key, value]) => ({label: familyName(key), value, text: coverage(value, total)}))
+          .sort((a, b) => b.value - a.value);
+      }
       if (kind === "distance") return stats.distance_bands.map((value,i) =>
         ({label:["< 2 km","2–5 km","5–10 km","10–25 km","≥ 25 km"][i],value,text:n(value)}));
-      return Object.entries(stats[kind]).map(([key,value]) => ({label:kind === "connectors" ? connector(key) : t(key),value,text:n(value)}))
+      return Object.entries(stats[kind]).map(([key,value]) => ({label: t(key),value,text:n(value)}))
         .sort((a,b) => b.value-a.value || a.label.localeCompare(b.label,Atlas.lang));
     }
     function chartMethod(kind) {
@@ -164,15 +439,15 @@
         ? t("access_method",{n:n(stats.stations)}) : t("no_stations_scope");
       if (kind === "power_distribution") return powerText();
       if (kind === "amenities") return t("area_method");
-      if (kind === "connectors") return t("connectors_method");
+      if (kind === "connectors") return t("connector_pie_method");
       if (kind === "distance") return t("distance_bands");
       return "";
     }
     function renderChart() {
       if (panel.hidden) return;
       const distanceOption = view.querySelector('[value="distance"]');
-      const cantonScope = stats ? stats.scope === "canton" : Boolean(selection.location);
-      distanceOption.disabled = distanceOption.hidden = !cantonScope;
+      const hasAddress = stats ? Boolean(stats.distance_bands) : Boolean(selection.location);
+      distanceOption.disabled = distanceOption.hidden = !hasAddress;
       if (view.value === "distance" && distanceOption.hidden) view.value = "amenity_access";
       view.disabled = !stats;
       const kind = view.value, percentage = kind === "amenity_access";
@@ -195,9 +470,8 @@
         if (stats && kind === "connectors") breakdown.textContent = t("no_connectors");
         return;
       }
-      const shown = kind === "connectors" ? rows.slice(0,8) : rows;
+      const shown = kind === "connectors" ? pieRows(rows) : rows;
       const details = element("details");
-      if (shown.length < rows.length) breakdown.append(element("p",t("top_connectors",{n:n(shown.length)})));
       details.open = !window.Chart;
       details.append(element("summary", t("chart_values")));
       const list = element("dl");
@@ -206,36 +480,79 @@
       breakdown.append(details);
       if (!window.Chart) return;
       canvas.setAttribute("aria-label",description);
+      if (kind === "connectors") {
+        canvas.parentElement.hidden = !shown.length;
+        if (!shown.length) return;
+        canvas.parentElement.style.height = "290px";
+        chart = new Chart(canvas, {
+          type: "pie",
+          data: {
+            labels: shown.map(row => row.label),
+            datasets: [
+              {
+                data: shown.map(row => row.value),
+                backgroundColor: chartColors(),
+                borderWidth: 2,
+                borderColor: getComputedStyle(panel).backgroundColor
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            color: chartText(),
+            plugins: {
+              legend: {position: "bottom", labels: {boxWidth: 10, padding: 12}},
+              tooltip: {
+                callbacks: {
+                  label: context => shown[context.dataIndex].label + " · " + shown[context.dataIndex].text
+                }
+              }
+            }
+          }
+        });
+        return;
+      }
       const dark = document.documentElement.dataset.theme === "dark";
-      const bars = kind === "power_distribution" || kind === "connectors" ? (dark ? "#f5ab84" : "#af5b39") : (dark ? "#72cdb3" : "#28765d");
+      const vertical = kind === "power_distribution";
+      const bars = vertical ? (dark ? "#f5ab84" : "#af5b39") : dark ? "#72cdb3" : "#28765d";
       const datasets = [{label:reference ? t("local_scope") : description, data:shown.map(r => r.value), backgroundColor:bars}];
       if (reference) datasets.push({label:t("switzerland"),data:shown.map(r=>r.reference),backgroundColor:dark ? "#98aab5" : "#8497a4"});
-      canvas.parentElement.style.height = (42 + shown.length * (reference ? 38 : 29) + (reference ? 30 : 0)) + "px";
+      canvas.parentElement.style.height = vertical ? "250px" : (42 + shown.length * (reference ? 38 : 29) + (reference ? 30 : 0)) + "px";
       chart = new Chart(canvas,{type:"bar",data:{labels:shown.map(r=>r.label),datasets},options:{
-        indexAxis:"y",responsive:true,maintainAspectRatio:false,animation:false,locale:Atlas.lang+"-CH",
-        color:dark ? "#ededdf" : "#233b32",datasets:{bar:{barThickness:reference ? 9 : 12,borderRadius:2}},
+        indexAxis:vertical ? "x" : "y",responsive:true,maintainAspectRatio:false,animation:false,locale:Atlas.lang+"-CH",
+        color:dark ? "#ededdf" : "#233b32",datasets:{bar:{barThickness:vertical ? 28 : reference ? 9 : 12,borderRadius:2}},
         plugins:{legend:{display:Boolean(reference),labels:{boxWidth:10}},tooltip:{callbacks:{
           label:ctx=>ctx.dataset.label + " · " + (ctx.datasetIndex ? shown[ctx.dataIndex].referenceText : shown[ctx.dataIndex].text)
         }}},
-        scales:{x:{beginAtZero:true,max:percentage ? 100 : undefined,ticks:{precision:0,maxTicksLimit:5,
+        scales:{[vertical ? "y" : "x"]:{beginAtZero:true,max:percentage ? 100 : undefined,ticks:{precision:0,maxTicksLimit:5,
           callback:value=>n(value) + (percentage ? " %" : ""),color:dark ? "#b9c9c3" : "#52665d"},grid:{color:dark ? "#37443e" : "#dce2da"}},
-          y:{ticks:{color:dark ? "#e0eae4" : "#34483e",autoSkip:false},grid:{display:false}}}
+          [vertical ? "x" : "y"]:{ticks:{color:dark ? "#e0eae4" : "#34483e",autoSkip:false},grid:{display:false}}}
       }});
     }
     function renderStats() {
-      const scope = stats?.scope || (selection.geometry || selection.pending ? "route" : selection.location ? "canton" : "switzerland");
-      const code = stats?.canton;
+      let scope = stats?.scope;
+      if (!scope) {
+        scope = "switzerland";
+        if (selection.location || selection.canton) scope = "canton";
+        if (selection.geometry || selection.pending) scope = "route";
+      }
+      const code = stats?.canton || selection.canton;
       showCanton(code || null);
       if (panel.hidden) return;
       const name = cantonName(code);
-      byId("stats-scope").textContent = scope === "canton" ? (name ? name + " · " + code : t("canton_label"))
-        : t(scope === "route" ? "corridor" : "switzerland");
+      let scopeLabel = t(scope === "route" ? "corridor" : "switzerland");
+      if (scope === "canton") {
+        scopeLabel = name ? name + " · " + code : t("canton_label");
+      }
+      byId("stats-scope").textContent = scopeLabel;
       const summary = byId("stats-summary");
       summary.replaceChildren();
       const note = statsError || selection.error || (stats ? {route:"scope_route", canton:"scope_canton", switzerland:"scope_ch"}[scope]
         : selection.pending ? "stats_route_pending" : "stats_loading");
       status.textContent = t(note,{radius:stats?.radius_m ? distance(stats.radius_m) : ""});
-      if (statsError === "stats_error") status.append(" ",retryButton(() => updateScope(selection,true)));
+      if (statsError === "stats_error") status.append(" ",retryButton(() => applyScope(selection,true)));
       if (stats) {
         addMetric(summary,t("station_count"),n(stats.stations));
         addMetric(summary,t("capacity"),stats.capacity == null ? "—" : n(stats.capacity),t("reported_at",{n:n(stats.capacity_known)}));
@@ -263,9 +580,16 @@
     async function loadScope() {
       if (stats || selection.pending || pendingRevision === scopeRevision || (panel.hidden && !selection.location)) return;
       const revision = pendingRevision = scopeRevision;
-      const body = connectorFilter === "all" ? selection : {...selection,connector:connectorFilter};
+      const body = {...selection,connector:connectorFilter};
       try {
-        const result = await (selection.geometry || selection.location ? statsRequest.load("/api/statistics",body) : national(connectorFilter));
+        let result;
+        if (selection.canton) {
+          result = await loadCanton(selection.canton, connectorFilter);
+        } else if (selection.geometry || selection.location) {
+          result = await statsRequest.load("/api/statistics",body);
+        } else {
+          result = await national(connectorFilter);
+        }
         if (revision !== scopeRevision) return;
         stats = result;
       } catch (error) {
@@ -276,7 +600,11 @@
       }
       renderStats();
     }
-    function updateScope(next,force = false) {
+    function updateScope(next) {
+      automaticSelection = next;
+      applyScope(chosenScope());
+    }
+    function applyScope(next,force = false) {
       const key = connectorFilter + JSON.stringify(next);
       if (!force && lastScope === key) return;
       statsRequest.cancel();
@@ -288,7 +616,9 @@
       renderStats();
       loadScope();
     }
-    function show() { loadCharts(); renderStats(); if (!statsError) loadScope(); }
+    function show() { loadCharts(); renderStats();
+      comparison.load();
+      if (!statsError) loadScope(); }
     function setConnector(value) {
       if (connectorFilter === value) return;
       connectorFilter = value;
@@ -296,7 +626,8 @@
       selected = detail = null;
       renderDetail();
       clearSelected();
-      updateScope(selection,true);
+      applyScope(selection,true);
+      comparison.load();
     }
     function renderDetail() {
       const container = byId("station-detail");
@@ -315,6 +646,10 @@
         button.onclick = () => { chooseEndpoint(kind, selected, stationName(selected), false); showPanel("route"); };
         actions.append(button);
       }
+      const plan = element("button", t("route_from_here"));
+      plan.type = "button";
+      plan.onclick = () => planFromStation(selected);
+      actions.append(plan);
       content.append(actions);
       if (detail) {
         const metrics = element("dl", undefined, "station-metrics");
@@ -367,9 +702,16 @@
       byId("tab-statistics").focus();
     };
     view.onchange = () => { renderChart(); ensureReference(); };
-    window.addEventListener("atlas-language", () => { renderStats(); renderDetail(); });
-    window.addEventListener("atlas-theme", renderChart);
-    return {updateScope, selectStation, show, setConnector};
+    const comparison = createComparison(loadCanton, () => connectorFilter);
+    window.addEventListener("atlas-language", () => {
+      renderAreaOptions();
+      renderStats(); renderDetail();
+      comparison.translate(); });
+    window.addEventListener("atlas-theme", () => {
+      renderChart();
+      comparison.render();
+    });
+    return {updateScope, selectStation, selectCanton, show, setConnector};
   }
   Object.assign(Atlas, {RequestSlot, cancelled, stationName, cantonName, createAnalysis, element});
 })();

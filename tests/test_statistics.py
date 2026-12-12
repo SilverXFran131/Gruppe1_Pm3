@@ -313,3 +313,33 @@ def test_connector_families_and_invalid_filters(client, data):
     for bad in ["invalid", None, []]:
         assert client.post("/api/statistics", json={"connector": bad}).status_code == 400
     assert client.get("/api/statistics/cantons?connector=bad").status_code == 400
+
+
+def test_canton_selection_matches_address_scope_and_reuses_national_sample(client, data):
+    national = client.post("/api/statistics", json={}).get_json()
+    address = client.post("/api/statistics", json={"location": {"lat": 47.375, "lon": 8.54}}).get_json()
+    data.find = Mock(side_effect=AssertionError("Repeated database scan"))
+    canton = client.post("/api/statistics", json={"canton": "ZH"}).get_json()
+    assert canton == {key: value for key, value in address.items() if key != "distance_bands"}
+    geneva = client.post("/api/statistics", json={"canton": "GE"}).get_json()
+    assert geneva["stations"] == 1 and geneva["canton"] == "GE"
+    assert canton["stations"] + geneva["stations"] == national["stations"]
+    filtered = client.post("/api/statistics", json={"canton": "ZH", "connector": "ccs"}).get_json()
+    assert filtered["stations"] == 1
+    assert filtered["amenities"] == canton["amenities"]
+    for payload in ({"canton": "invalid"}, {"canton": []}, {"canton": None},
+                    {"canton": "ZH", "location": {"lat": 47.375, "lon": 8.54}}):
+        assert client.post("/api/statistics", json=payload).status_code == 400
+
+
+def test_connector_chart_counts_each_family_once_per_station(client, data):
+    data.docs[0]["tags"]["socket:type2_cable"] = "5"
+    data.docs[0]["tags"]["socket:tesla_supercharger_ccs"] = "yes"
+    result = client.post("/api/statistics", json={}).get_json()
+    assert result["connector_families"] == {
+        "type2": 2, "ccs": 1, "chademo": 0, "type1": 0, "tesla": 0, "other": 0, "unknown": 1,
+    }
+    # Multi-family stations contribute once to each family, so these counts
+    # form station-family occurrences rather than a partition of all stations.
+    assert sum(result["connector_families"].values()) == 4
+    assert result["stations"] == 3

@@ -24,10 +24,12 @@ def _classifier_signature():
 
 
 def valid_families(directory, edges):
+    from .street_graph import array_shape
+
     try:
         if (directory / "classifier.sha256").read_text(encoding="ascii").strip() != _classifier_signature():
             return False
-        return all(np.load(directory / f"{family}.npy", mmap_mode="r").shape == (edges,)
+        return all(array_shape(directory / f"{family}.npy") == (edges,)
                    for family in CONNECTOR_FAMILIES)
     except (OSError, ValueError, EOFError):
         return False
@@ -55,15 +57,21 @@ def _write_field(path, graph, network, snapped):
         for node, distance in graph.seeds(snap, reverse=True):
             seeds[node] = min(seeds.get(node, np.inf), distance)
     field = np.lib.format.open_memmap(path, mode="w+", dtype=np.float32, shape=(len(graph.u),))
-    if not seeds:
-        field[:] = np.inf
-        return
-    costs = distances_from_seeds(network, seeds)
-    for start in range(0, len(field), 250_000):
-        ids = np.arange(start, min(start + 250_000, len(field)))
-        field[ids] = graph.midpoints(costs, ids, reverse=True)
-    for edge, distance in direct.items():
-        field[edge] = min(field[edge], distance)
+    try:
+        if not seeds:
+            field[:] = np.inf
+            return
+        costs = distances_from_seeds(network, seeds)
+        for start in range(0, len(field), 250_000):
+            ids = np.arange(start, min(start + 250_000, len(field)))
+            field[ids] = graph.midpoints(costs, ids, reverse=True)
+        for edge, distance in direct.items():
+            field[edge] = min(field[edge], distance)
+    finally:
+        try:
+            field.flush()
+        finally:
+            field._mmap.close()
 
 
 def prepare_families(directory, graph, amenities, *, build_all=False):

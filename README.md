@@ -1,6 +1,6 @@
-# Ladeatlas
+# CHarge up
 
-Ladeatlas is a full-screen map of Swiss EV charging infrastructure. The route
+CHarge up, subtitled **Ladeatlas**, is a full-screen map of Swiss EV charging infrastructure. The route
 planner finds estimated fastest driving routes. The analysis panel compares
 chargers, connector types and amenities across Switzerland, a canton or a route
 corridor. The interface defaults to German and also supports French and Italian.
@@ -149,9 +149,123 @@ builds reuse the original road graph. The normal launcher and `--prepare-only`
 both upgrade the index. On the default extract the generalized roads and connector
 fields together use about 563 MiB of additional disk space.
 
-Geofabrik supplies regional copies of OpenStreetMap data. Osmium processes those
-files; OSRM turns the road network into a graph optimized for route queries.
-These preparation commands finish before the application starts serving routes.
+The initial street graph is built in a short-lived Python worker. Osmium uses
+a temporary disk-backed location table for the large source extract, but its
+Python API cannot close the underlying file descriptor. Exiting the worker
+releases that handle before the launcher deletes the temporary table and
+publishes the graph. This avoids the Windows `WinError 32` failure without
+moving the full location table into RAM. NumPy mappings used during preparation
+are explicitly closed before publication and when a preparation step fails.
+
+## Where the data comes from and lives
+
+Both roads and regional amenities come from Geofabrik's OpenStreetMap extracts.
+Osmium filters, merges and crops these extracts, preserving the road references
+and turn restrictions required for routing. Preparation produces two inputs,
+`amenities.json` for point records and `roads.osm.pbf` for the road network.
+
+```mermaid
+flowchart TD
+    Source["Geofabrik OSM extracts"] --> Filter["Osmium filters and crops the data"]
+    Filter --> Amenities["amenities.json"]
+    Filter --> Roads["roads.osm.pbf"]
+    Course["Optional course OSM snapshot"] --> Mongo[("MongoDB")]
+    Amenities --> Mongo
+    Mongo --> UI["Station pins, details and statistics"]
+    Amenities --> Analysis["Street analysis files"]
+    Roads --> Analysis
+    Analysis --> Heatmaps["Distance and energy heatmaps"]
+    Roads --> OSRM["Prepared OSRM files"]
+    OSRM --> Routes["Driving routes"]
+```
+
+The supplied course `osm-output.json` contains 314,567 amenity points,
+including 3,484 charging-station points. Its sole top-level field is `nodes`,
+and its records contain coordinates and tags. Some points carry a `highway`
+tag, such as a bus stop or street lamp. The file contains no road ways,
+relations or ordered node-reference lists.
+
+Calculating a driving route requires the connected road network, including
+ordered node references in OSM ways, access rules, one-way streets and turn
+restrictions. Geofabrik supplies that regional network and the matching amenity
+snapshot. An existing complete regional PBF can also be supplied with
+`--source-pbf`.
+
+The database is named `ev_charging`.
+
+| MongoDB collection | Stored information | Used for |
+| --- | --- | --- |
+| `amenities` | One document per imported point, containing `_id`, `lat`, `lon` and the original fields under `tags`. | Station pins, charger metadata, facilities and geographic statistics. |
+| `imports` | Source-file identity, SHA-256 hash, record count and first/last imported IDs. | Recognizing unchanged snapshots and avoiding repeated imports. |
+| `datasets` | Routing dataset timestamp, preparation time, source extracts, engine, profile and amenity count. | Recording the provenance of the prepared dataset. |
+
+A charger document has the following shape, shown with illustrative values.
+
+```json
+{
+  "_id": "123456789",
+  "lat": 47.3769,
+  "lon": 8.5417,
+  "tags": {
+    "amenity": "charging_station",
+    "name": "Example charger",
+    "socket:type2": "2",
+    "socket:type2:output": "22 kW"
+  }
+}
+```
+
+Other amenities use the same structure with their own available tags. MongoDB
+preserves this varying metadata and indexes amenity category, latitude and
+longitude for local queries. Python performs the precise distance checks and
+statistical calculations on the selected records. Persistent, indexed records
+allow UI requests to reuse data already imported from the source files.
+
+Road geometry, connectivity and prepared graph costs live under
+`data/routing/builds/<build-id>/`. OSRM reads the `roads.osrm.*` files for
+route planning. Heatmaps read compact NumPy arrays and generalized road
+geometry from `street-analysis-v1/`. These files support efficient graph
+traversal and reuse of precomputed distances.
+
+The optional course snapshot imports first, followed by regional amenities.
+Regional records replace matching IDs. Imports retain existing records whose
+IDs are absent from a later snapshot. Heatmap preparation reads chargers
+directly from the regional `amenities.json`, before MongoDB starts. Therefore,
+course-only stations can appear in the map and statistics while the prepared
+heatmaps use the regional charger population.
+
+### OSMnx and explicit Dijkstra calculations
+
+OSMnx supplies `osmnx.distance.great_circle` in `src/street_graph.py`.
+`_cumulative_lengths` uses it to measure distances between consecutive road
+coordinates. `StreetGraph.snap` uses it when measuring a point's offset from
+a road and its position along that road. Pyosmium reads the road ways, custom
+code constructs the directed graph, and NumPy stores its arrays. The
+`[OSMnx]` log prefix covers this broader preparation process.
+
+The explicit SciPy call is in `distances_from_seeds` in
+`src/street_graph.py`.
+
+```python
+return dijkstra(extended, indices=n)[:n]
+```
+
+Road edges carry lengths in metres. The helper adds an artificial source node
+`n`, connecting it to each starting node with the appropriate initial
+along-road offset. One Dijkstra search then finds the minimum total distance
+to every reachable graph node. The final slice removes the artificial node
+from the result. A starting point inside a road section can seed its reachable
+endpoints while respecting driving direction.
+
+| Caller | When the search runs | What its result means |
+| --- | --- | --- |
+| `street_chargers._write_field` | During preparation, for all chargers and each connector family. | Shortest driving distance towards a compatible charger. `prepare_families` reverses the directed graph so that one search from the charger seeds measures travel towards chargers in the original network. Section-midpoint values are saved to disk. |
+| `heatmap._Overlay.energy` | When an energy overlay needs a starting point absent from its two-origin cache. | Shortest driving distance from start point A to the network. Section-midpoint distances are multiplied by consumption to obtain kWh. Panning, zooming and consumption changes reuse the cached distances. |
+
+These searches produce the distance values used to colour streets. The route
+planner calls OSRM's prepared Multi-Level Dijkstra routing service for the
+modeled fastest route. Its travel-time costs and turn rules belong to that
+separate prepared routing graph.
 
 ## How the running system connects
 
@@ -171,14 +285,14 @@ flowchart TD
     Browser -->|Page and API requests| Flask
     Browser -->|Map tiles| Web
     Flask -->|Station queries| Mongo
+    Flask -->|Heatmap arrays and geometry| Graph
     Flask -->|Route requests| OSRM
     Flask -->|Address queries| Search
     OSRM -->|Reads| Graph
 ```
 
-OSRM computes driving routes. The separate analysis graph uses OSMnx segment
-lengths and directed shortest-distance searches to measure street accessibility.
-Flask serves geographic aggregates from MongoDB for the Chart.js panel.
+Flask serves the road overlays from prepared files and the Chart.js statistics
+from locally stored amenity records.
 
 The page template loads the local browser modules with `defer`. Their entry
 points are wired together in `static/app.js`.
@@ -202,6 +316,7 @@ process and can share its memory. The main application pieces are:
 | --- | --- | --- |
 | Python `run.py` | Setup through shutdown | Orchestrates preparation, imports data, and hosts Flask/Werkzeug in the same process. |
 | Osmium and OSRM preparation tools | Only while preparing data, one command at a time | Filter maps and build the graph, then exit. |
+| Python `src.street_graph` worker | Only when the initial street graph needs rebuilding | Build the disk-backed street index and release its file handles on exit. |
 | `osrm-routed` | While the app is running | Answer driving-route requests using the prepared graph. |
 | `mongod` | While the managed database is running | Store and query amenity documents. An external database may outlive the app. |
 | Browser | While the page is open | Display the map and send API requests. |
@@ -314,6 +429,17 @@ closures, charger availability, and charging prices are not evaluated.
   its canton defines the study area. A completed route uses a 1 km corridor on
   either side of the actual path. Counts refer to available records in the
   imported snapshot, including on custom regional builds.
+- **Gebiet wählen** also offers Switzerland and every canton independently of
+  the route planner. Clicking a canton marker selects that canton for statistics.
+  Choose the automatic setting to follow the current address or route again.
+  **Kantone vergleichen** compares two to four selected cantons, using station
+  counts or percentages for amenity proximity, power and connector availability.
+- The connector pie groups hardware into families, counting a station once per
+  family. Type 2 and Type 2 with cable share a category. It shows the four largest
+  families and combines any remaining ones into a fifth slice. A multi-family
+  station contributes to several slices, so percentages use all station-family
+  occurrences. The values list retains every family's count. Power distributions
+  use horizontal bars.
 - **Einrichtungen bei Ladestationen** measures the share of selected stations
   with a mapped toilet, drinking water point, restaurant, café, parking or
   pharmacy within 500 m straight-line distance. Each station counts once per
@@ -358,6 +484,7 @@ closures, charger availability, and charging prices are not evaluated.
 - With a connector selected, the distance overlay measures driving distance
   to the nearest station reporting that family. The driving route and energy
   from the start are independent of the connector filter.
+  Distance colours split at 1, 3, 5 and 7 km.
   The shortest-distance estimate may follow a different path from the fastest
   OSRM route. The charger layer considers regional snapshot chargers that can be
   matched to a street within 250 m. Coverage ends at the edge of the prepared
@@ -377,7 +504,7 @@ closures, charger availability, and charging prices are not evaluated.
 | `GET /api/stations/<id>` | Charger profile, original tags, amenities within 500 m and nearest examples. |
 | `GET /api/statistics/cantons` | Per-canton counts and station IDs for map drill-down. Accepts an optional `connector` family. |
 | `GET /api/cantons` | Simplified cantonal display boundaries. |
-| `POST /api/statistics` | Send `{}`, `{"location":{"lat":…,"lon":…}}` or `{"geometry":<GeoJSON LineString>}` for Switzerland, a canton or a route. Each accepts an optional `connector` field. |
+| `POST /api/statistics` | Send `{}`, `{"canton":"ZH"}`, `{"location":{"lat":…,"lon":…}}` or `{"geometry":<GeoJSON LineString>}` for Switzerland, a named canton, the address canton or a route. Each accepts an optional `connector` field. |
 | `POST /api/heatmap` | Supply `mode` (`charger_distance` or `origin_energy`), `bbox` (south, west, north, east) and optional map `zoom`. Distance accepts `connector`. Energy takes `origin` and optional `consumption` in kWh/100 km. GeoJSON includes `detail`, `aggregation`, `unit` and legend thresholds. |
 | `GET /api/routing-info` | Selectable/routing bounds, snapping limit, and dataset metadata. |
 | `POST /api/routes` | Given `origin` and `destination` with numeric `lat`/`lon`, return route geometry, metres, seconds, and requested/snapped endpoints. |
@@ -393,6 +520,54 @@ dotted OSM tag names. Batched upserts update matching IDs without duplicates;
 records absent from a later snapshot are not deleted. Regional amenities take
 precedence over the optional course snapshot for matching IDs. Amenities mapped
 only as ways or relations are not included in this point-based import.
+
+All charger and facility statistics use imported OSM records in local MongoDB.
+The launcher normally imports the amenity points from the prepared Geofabrik
+extract, after an optional supplied course OSM snapshot. Selecting a station,
+zooming the map, or calculating statistics queries that local data. Address
+search separately calls swisstopo's `geo.admin.ch` service. The browser also
+fetches background map tiles from OpenStreetMap. These requests provide address
+results and map imagery, respectively.
+
+### HTTP response compression
+
+Flask calls `compress_json` after producing each response. For JSON and GeoJSON
+bodies of at least 4,096 bytes, it uses gzip level 1 when the browser's
+`Accept-Encoding` preferences allow gzip. Level 1 favours quick compression.
+The response carries `Content-Encoding: gzip`, and the browser decompresses the
+body automatically before JavaScript's `response.json()` reads it. Gzip is
+lossless, so station counts, road coordinates and numeric values survive exactly.
+
+The function adds `Vary: Accept-Encoding` so HTTP caches distinguish clients'
+encoding preferences. Existing ETags become weak validators, allowing compressed
+and uncompressed copies to share a semantic cache identity. A matching
+conditional request can receive an empty `304 Not Modified` response. Small
+JSON responses, streamed responses, already encoded bodies, and responses with
+`Cache-Control: no-transform` keep their existing representation.
+
+Compression reduces bytes transferred after the server has constructed the
+response. Database queries, road calculations, JavaScript parsing and marker
+rendering still require their own processing. The compressed API response is
+decompressed before any markers are drawn.
+
+### Station detail while zooming
+
+The station map uses canton count markers below zoom 10 and individual station
+pins from zoom 10. Clicking a canton also shows that canton's individual pins.
+Compact station records are prefetched from zoom 8.5, using a padded visible
+area. The browser retains three recent areas and invalidates them when the
+connector selection changes. Full metadata loads when a station is selected.
+
+Individual pins are inserted in batches with an approximately 5 ms JavaScript
+budget per animation frame. Existing pins keep their DOM elements, including
+when their visual size changes at zoom 13. This station display is separate from
+the road heatmap's progressively generalized geometry.
+
+In a 12 December 2026 local Chromium comparison of zoom levels 7 through 13
+around Zürich, the longest main-thread task fell from 138 ms to 54 ms and the
+longest frame interval from 300 ms to 83 ms. Both runs used the same Swiss
+snapshot and a 1440 × 900 viewport, with base tiles disabled to isolate the
+station transition. The zoom-10 view contained 2,070 pins.
 
 ## Optional tools and native installation
 
@@ -469,9 +644,9 @@ routing image. These checks download no map data and write no MongoDB records.
 GitHub Actions is configured to run offline tests on Linux, Windows, and macOS,
 and the Docker integration checks on Linux.
 
-### Map performance on the prepared Swiss snapshot
+### Earlier map performance measurements
 
-The following local Chromium comparison used the same snapshot and a 1440 × 900
+The following 3 December 2026 local Chromium comparison used the same snapshot and a 1440 × 900
 viewport. It replaced external base-map tiles with fixed images. Transfer sizes
 cover API response bodies. Times are medians across three page loads.
 

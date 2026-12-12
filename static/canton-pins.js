@@ -13,26 +13,6 @@
   }
   offsets.sort((a, b) => a.distance - b.distance || Math.abs(a.x) - Math.abs(b.x));
 
-  // Share the displacement between neighbours before choosing the final
-  // collision-free boxes. This keeps a small canton near its real location.
-  function spread(items, gap) {
-    for (let pass = 0; pass < 30; pass++) {
-      for (const item of items) item.target = item.target.add(item.anchor.subtract(item.target).multiplyBy(0.09));
-      for (const [i, a] of items.entries()) {
-        for (const b of items.slice(i + 1)) {
-          const delta = b.target.subtract(a.target);
-          const x = (a.width + b.width) / 2 + 2 * gap - Math.abs(delta.x);
-          const y = height + 2 * gap - Math.abs(delta.y);
-          if (x <= 0 || y <= 0) continue;
-          const shift = x < y ? L.point((Math.sign(delta.x) || 1) * x / 2, 0)
-            : L.point(0, (Math.sign(delta.y) || 1) * y / 2);
-          a.target = a.target.subtract(shift);
-          b.target = b.target.add(shift);
-        }
-      }
-    }
-  }
-
   function controlBounds(map) {
     const {left, top} = map.getContainer().getBoundingClientRect();
     const controls = document.querySelectorAll(".masthead, .view-switch, #workbench, .map-source, #layers-control, .leaflet-control-zoom");
@@ -132,10 +112,17 @@
       const controls = controlBounds(map);
       if (previousZoom === map.getZoom() && obstacles(viewport, controls) === previousObstacles) return;
       const gap = compact ? 1 : 3;
-      spread(labels, gap);
       const occupied = [];
       for (const item of labels) {
         const {width, location, anchor, marker} = item;
+        if (!viewport.contains(anchor)) {
+          marker.setLatLng(location);
+          if (item.line) {
+            layers.removeLayer(item.line).removeLayer(item.dot);
+            item.line = item.dot = null;
+          }
+          continue;
+        }
         const center = place(item, occupied, viewport, controls, gap);
         marker.setLatLng(map.containerPointToLatLng(center));
         const dx = Math.max(-width / 2, Math.min(width / 2, anchor.x - center.x));

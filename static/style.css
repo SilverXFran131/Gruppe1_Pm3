@@ -13,6 +13,7 @@
   --primary: #164d3d;
   --on-primary: #ffffff;
   --danger: #9f3f2c;
+  --brand-red: #bd343b;
   --shadow: 0 3px 8px #1f342012, 0 14px 36px #24362916;
   --header-h: 64px;
   --edge: clamp(16px, 2vw, 32px);
@@ -39,6 +40,7 @@ html[data-theme="dark"] {
   --primary: #b8dbac;
   --on-primary: #153127;
   --danger: #ffa891;
+  --brand-red: #ff868b;
   --shadow: 0 3px 8px #0003, 0 14px 36px #0004;
 }
 * { box-sizing: border-box; }
@@ -74,19 +76,19 @@ h1, h2, h3 { line-height: 1.13; text-wrap: balance; }
   display: flex; align-items: center;
 }
 .wordmark { gap: 10px; white-space: nowrap; }
-.wordmark h1 { font-size: 24px; letter-spacing: -1.5px; font-weight: 720; }
+.wordmark h1 { font-size: 24px; letter-spacing: -1px; font-weight: 720; }
+.brand-ch { color: var(--brand-red); }
+.brand-name { display: grid; gap: 1px; }
+.brand-name > span { font-size: 11px; color: var(--muted); letter-spacing: .05em; }
 .brand-symbol {
   position: relative; flex: none; width: 33px; height: 34px; overflow: hidden;
   border-radius: 5px; background: var(--primary);
 }
-.brand-symbol b {
-  position: absolute; display: block; width: 33px; height: 16px;
-  top: 7px; left: -1px; border: solid var(--on-primary); border-width: 2px 2px 0 0;
-  border-radius: 0 5px 0 0; transform: skewY(-28deg) rotate(-8deg);
-}
-.brand-symbol b:nth-child(2) { top: 15px; left: -5px; }
-.brand-symbol b:nth-child(3) { top: 23px; left: -9px; }
-.brand-country { margin-left: 2px; padding-left: 13px; border-left: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.plug-body { position: absolute; width: 15px; height: 12px; left: 9px; top: 11px; border: 2px solid var(--on-primary); border-radius: 2px 2px 7px 7px; transform: rotate(32deg); }
+.plug-body::before, .plug-body::after { content: ""; position: absolute; top: -8px; width: 2px; height: 6px; background: var(--on-primary); border-radius: 1px; }
+.plug-body::before { left: 2px; }
+.plug-body::after { right: 2px; }
+.plug-cord { position: absolute; left: 8px; top: 22px; width: 8px; height: 10px; border: solid var(--on-primary); border-width: 0 2px 2px 0; border-radius: 0 0 6px; transform: rotate(32deg); }
 .view-switch { gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--inset); }
 .view-switch button {
   justify-content: center; gap: 8px; min-height: 33px; padding: 0 14px;
@@ -264,8 +266,6 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .map-messages > :not(:empty) { padding: 8px 12px; }
 .map-messages > :empty { display: none; }
 .map-selection-status { color: var(--accent); }
-#heatmap-zoom { text-align: left; color: var(--accent); font-weight: 650; text-decoration: underline; text-underline-offset: 2px; }
-#heatmap-zoom:hover { background: var(--accent-tint); }
 .heatmap-legend strong { font-size: 12px; }
 .legend-bands { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .legend-bands span { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; }
@@ -332,7 +332,6 @@ html[data-theme="dark"] .icon-theme { transform: rotate(180deg); }
 
 @media (max-width: 860px) {
   :root { --panel-w: 328px; --edge: 14px; }
-  .brand-country { display: none; }
   #panel-route, #panel-statistics { padding: 17px; }
   .view-switch button { padding: 0 10px; }
 }
@@ -342,8 +341,7 @@ html[data-theme="dark"] .icon-theme { transform: rotate(180deg); }
   .masthead { grid-template-columns: 1fr auto; padding: 0 14px; }
   .wordmark { gap: 8px; }
   .wordmark h1 { font-size: 22px; }
-  .brand-symbol { width: 29px; height: 30px; }
-  .brand-country { display: inline; font-size: 12px; padding-left: 10px; }
+  .brand-symbol { width: 33px; height: 34px; }
   .view-switch {
     position: fixed; inset: auto 0 0; height: calc(var(--nav-h) + env(safe-area-inset-bottom)); padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
     display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; border-width: 1px 0 0; border-radius: 0; background: var(--paper);
@@ -417,7 +415,6 @@ html[data-theme="dark"] .icon-theme { transform: rotate(180deg); }
   .search-box input, .coordinate-row input, .unit-input input { font-size: 16px; }
 }
 @media (max-width: 360px) {
-  .brand-country { display: none; }
   .map-source summary { gap: 3px; }
   .view-switch button { gap: 5px; }
 }
@@ -485,8 +482,10 @@ html[data-theme="dark"] .icon-theme { transform: rotate(180deg); }
 .canton-leader-anchor { stroke: var(--surface); fill: var(--primary); }
 
 .canton-overview .canton-code { visibility: hidden; }
-.canton-back { pointer-events: auto; border: 1px solid var(--line); border-radius: 5px; padding: 7px 10px; background: var(--surface); box-shadow: var(--shadow); color: var(--accent); font-size: 12px; }
+.canton-back, .canton-clear { pointer-events: auto; border: 1px solid var(--line); border-radius: 5px; padding: 7px 10px; background: var(--surface); box-shadow: var(--shadow); color: var(--accent); font-size: 12px; }
 .canton-back::before { content: "‹"; padding-right: 6px; }
+.canton-clear { background: var(--accent-tint); }
+.canton-clear::after { content: "×"; padding-left: 9px; font-size: 16px; }
 .map-charger.compact { border-width: 1px; }
 .map-charger.compact::after { width: 3px; height: 3px; border-radius: 50%; clip-path: none; }
 
@@ -496,3 +495,15 @@ html[data-theme="dark"] .icon-theme { transform: rotate(180deg); }
 .stats-filter-link { display: block; padding: 1px 0; color: var(--accent); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
 #chart-method { margin: 9px 0; line-height: 1.45; }
 .stats-breakdown dl small { grid-column: 1 / -1; text-align: end; font-size: 11px; color: var(--muted); }
+
+/* Area selection and canton comparison share the statistics panel. */
+#stats-area { margin-bottom: 12px; }
+.canton-comparison { margin-top: 20px; padding-top: 15px; border-top: 1px solid var(--line); }
+.canton-comparison > summary { color: var(--accent); font-weight: 600; font-size: 14px; }
+.comparison-picker { margin: 13px 0; padding: 0; border: 0; min-width: 0; }
+.comparison-picker legend { margin-bottom: 8px; color: var(--muted); font-size: 12px; }
+#comparison-cantons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 8px; max-height: 170px; overflow-y: auto; padding: 3px; }
+#comparison-cantons label { display: flex; gap: 6px; align-items: start; padding: 4px 0; font-size: 12px; cursor: pointer; }
+#comparison-cantons input { flex: 0 0 auto; accent-color: var(--accent); margin: 2px 0 0; }
+#comparison-cantons label:has(input:disabled) { opacity: .45; }
+#comparison-values h4 { margin: 12px 0 5px; font-size: 13px; }

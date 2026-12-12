@@ -106,9 +106,9 @@ def _public_doc(doc):
 
 
 def _scope(payload):
-    if not isinstance(payload, dict) or set(payload) - {"location", "geometry", "connector"}:
+    if not isinstance(payload, dict) or set(payload) - {"location", "geometry", "canton", "connector"}:
         raise ValueError("Invalid scope")
-    if "geometry" in payload and "location" in payload:
+    if sum(key in payload for key in ("geometry", "location", "canton")) > 1:
         raise ValueError("Invalid scope")
     if "geometry" in payload:
         geometry = payload["geometry"]
@@ -119,6 +119,11 @@ def _scope(payload):
             raise ValueError("Invalid route coordinates")
         return "route", LineString([_coordinate(point) for point in coords]), None, None
     country, cantons = _boundaries()
+    if "canton" in payload:
+        code = payload["canton"]
+        if not isinstance(code, str) or code not in cantons:
+            raise ValueError("Invalid canton")
+        return "canton", cantons[code], code, None
     if "location" in payload:
         loc = _location(payload["location"])
         code = _canton_at(loc["lon"], loc["lat"])
@@ -380,6 +385,10 @@ def _summarize(catalog, scope, region, canton, origin, connector):
         "stations": len(indices), "capacity": sum(capacities) if capacities else None,
         "capacity_known": len(capacities), "max_power_kw": max(powers, default=None),
         "power_known": len(powers), "connectors": connectors, "amenities": sample.amenities,
+        "connector_families": {
+            family: int(np.count_nonzero(catalog.masks[indices] & bit))
+            for family, bit in FAMILY_BITS.items()
+        },
         "amenity_access": {"radius_m": STATION_RADIUS_M, "stations_with": dict(zip(AMENITIES, access.sum(axis=0).tolist()))},
         "power_distribution": {"thresholds_kw": POWER_BANDS_KW, "counts": np.bincount(
             np.digitize(powers, POWER_BANDS_KW), minlength=len(POWER_BANDS_KW) + 1).tolist(),

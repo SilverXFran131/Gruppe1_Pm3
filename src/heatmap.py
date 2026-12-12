@@ -16,7 +16,7 @@ from .routing import RoutingError
 
 
 heatmap_api = Blueprint("heatmap", __name__)
-DISTANCE_THRESHOLDS_KM = [0.5, 1, 2, 5]
+DISTANCE_THRESHOLDS_KM = [1, 3, 5, 7]
 # Larger viewports use the next coarser road class and fixed-cell geometry.
 MAX_FEATURES = 3000
 MAX_STREET_SECTIONS = 12_000
@@ -114,12 +114,26 @@ class _Overlay:
         from .street_graph import StreetGraph
 
         self.graph = StreetGraph(directory)
-        self.chargers = {"all": np.load(directory / "chargers.npy", mmap_mode="r")}
-        for family in CONNECTOR_FAMILIES:
-            self.chargers[family] = np.load(directory / FAMILY_INDEX / f"{family}.npy", mmap_mode="r")
-        self.levels = {name: RoadLevel(directory / DISPLAY_INDEX / name) for name in LEVELS}
+        self.chargers = {}
+        self.levels = {}
+        try:
+            self.chargers["all"] = np.load(directory / "chargers.npy", mmap_mode="r")
+            for family in CONNECTOR_FAMILIES:
+                self.chargers[family] = np.load(directory / FAMILY_INDEX / f"{family}.npy", mmap_mode="r")
+            for name in LEVELS:
+                self.levels[name] = RoadLevel(directory / DISPLAY_INDEX / name)
+        except Exception:
+            self.close()
+            raise
         self.lock = Lock()
         self.origins = OrderedDict()
+
+    def close(self):
+        for level in self.levels.values():
+            level.close()
+        for mapped in self.chargers.values():
+            mapped._mmap.close()
+        self.graph.close()
 
     def energy(self, origin, ids, consumption):
         from .street_graph import distances_from_seeds

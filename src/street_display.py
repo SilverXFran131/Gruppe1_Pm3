@@ -5,6 +5,7 @@ cell. Member edge IDs retain the connection to full-resolution directed costs.
 """
 
 from array import array
+from contextlib import ExitStack, closing
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -122,11 +123,16 @@ def valid_display(directory, *, levels=LEVELS):
     try:
         for name in levels:
             level = directory / name
-            offsets, positions, bounds, members = (np.load(level / f"{key}.npy", mmap_mode="r")
-                                                   for key in ("offsets", "bytes", "bounds", "members"))
-            if not (len(offsets) == len(positions) == len(bounds) + 1 and bounds.shape[1:] == (4,)
-                    and offsets[-1] == len(members) and positions[-1] == (level / "geometry.bin").stat().st_size):
-                return False
+            with ExitStack() as resources:
+                arrays = []
+                for key in ("offsets", "bytes", "bounds", "members"):
+                    mapped = np.load(level / f"{key}.npy", mmap_mode="r")
+                    resources.enter_context(closing(mapped._mmap))
+                    arrays.append(mapped)
+                offsets, positions, bounds, members = arrays
+                if not (len(offsets) == len(positions) == len(bounds) + 1 and bounds.shape[1:] == (4,)
+                        and offsets[-1] == len(members) and positions[-1] == (level / "geometry.bin").stat().st_size):
+                    return False
         return True
     except (OSError, ValueError, IndexError, EOFError):
         return False
@@ -173,10 +179,20 @@ def street_features(graph, ids, values, *, round_coords=False):
 
 class RoadLevel:
     def __init__(self, directory):
-        for key in ("members", "offsets", "bounds", "bytes"):
-            setattr(self, key, np.load(directory / f"{key}.npy", mmap_mode="r"))
-        self.geometry = (np.memmap(directory / "geometry.bin", mode="r", dtype="u1")
-                         if self.bytes[-1] else b"")
+        try:
+            for key in ("members", "offsets", "bounds", "bytes"):
+                setattr(self, key, np.load(directory / f"{key}.npy", mmap_mode="r"))
+            self.geometry = (np.memmap(directory / "geometry.bin", mode="r", dtype="u1")
+                             if self.bytes[-1] else b"")
+        except Exception:
+            self.close()
+            raise
+
+    def close(self):
+        for key in ("members", "offsets", "bounds", "bytes", "geometry"):
+            mapped = getattr(self, key, None)
+            if isinstance(mapped, np.memmap):
+                mapped._mmap.close()
 
     def visible(self, bbox):
         from .street_graph import SCALE
